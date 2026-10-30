@@ -1,4 +1,8 @@
-﻿from fastapi import Depends, FastAPI, HTTPException
+﻿import logging
+import os
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI, HTTPException
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -9,12 +13,38 @@ from app.repositories.beds import (
 )
 from app.repositories.telemetry import ingest_telemetry_event
 from app.schemas.payloads import BedStateUpdateRequest, TelemetryEventSchema
+from app.services.mqtt_subscriber import MQTTTelemetrySubscriber
+
+
+logger = logging.getLogger("oujai-backend")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    subscriber = None
+
+    mqtt_enabled = os.getenv(
+        "MQTT_ENABLED",
+        "false",
+    ).strip().lower() in {"1", "true", "yes", "on"}
+
+    if mqtt_enabled:
+        subscriber = MQTTTelemetrySubscriber()
+        subscriber.start()
+        logger.info("MQTT integration enabled.")
+
+    try:
+        yield
+    finally:
+        if subscriber is not None:
+            subscriber.stop()
 
 
 app = FastAPI(
     title="OUJAI - Hospital Digital Twin Backend",
     version="1.0.0",
     description="Modular monolith backend for the 30-bed OUJAI Hospital Digital Twin.",
+    lifespan=lifespan,
 )
 
 BEDS_STORE = build_initial_30_beds()

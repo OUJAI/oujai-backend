@@ -449,3 +449,108 @@ def test_telemetry_rejects_timestamp_without_timezone(database_client):
     )
 
     assert response.status_code == 400
+
+
+def test_mqtt_telemetry_topic_persists_event_in_database(database_client):
+    import json
+
+    from app.services.mqtt_subscriber import process_mqtt_message
+
+    _, session_factory = database_client
+
+    payload = {
+        "schema_version": "1.0",
+        "event_id": "evt-syn-mqtt-test-001",
+        "timestamp_utc": "2026-10-30T13:00:00Z",
+        "department": "ER",
+        "bed_id": "ER-01",
+        "pressure_kpa": 4.8,
+        "occupied_signal": True,
+        "sensor_health": "OK",
+        "battery_pct": 96,
+        "is_synthetic": True,
+    }
+
+    result = process_mqtt_message(
+        topic="oujai/v1/beds/ER/ER-01/telemetry",
+        payload=json.dumps(payload).encode("utf-8"),
+        session_factory=session_factory,
+    )
+
+    assert result["message_type"] == "telemetry"
+    assert result["bed_id"] == "ER-01"
+
+    with session_factory() as db:
+        event = db.query(TelemetryEvent).filter_by(
+            event_id="evt-syn-mqtt-test-001"
+        ).one()
+
+        assert event.bed_id == "ER-01"
+        assert event.pressure_kpa == 4.8
+
+
+def test_mqtt_rejects_topic_payload_bed_mismatch(database_client):
+    import json
+    from app.services.mqtt_subscriber import process_mqtt_message
+
+    _, session_factory = database_client
+
+    payload = {
+        "schema_version": "1.0",
+        "event_id": "evt-syn-mqtt-test-002",
+        "timestamp_utc": "2026-10-30T13:05:00Z",
+        "department": "ER",
+        "bed_id": "ER-01",
+        "pressure_kpa": 4.0,
+        "occupied_signal": True,
+        "sensor_health": "OK",
+        "battery_pct": 95,
+        "is_synthetic": True,
+    }
+
+    with pytest.raises(ValueError, match="does not match"):
+        process_mqtt_message(
+            topic="oujai/v1/beds/ER/ER-02/telemetry",
+            payload=json.dumps(payload).encode("utf-8"),
+            session_factory=session_factory,
+        )
+
+    with session_factory() as db:
+        assert db.query(TelemetryEvent).filter_by(
+            event_id="evt-syn-mqtt-test-002"
+        ).count() == 0
+
+
+def test_mqtt_rejects_invalid_topic(database_client):
+    from app.services.mqtt_subscriber import process_mqtt_message
+
+    _, session_factory = database_client
+
+    with pytest.raises(ValueError, match="Unsupported MQTT topic"):
+        process_mqtt_message(
+            topic="oujai/v1/invalid/topic",
+            payload=b"{}",
+            session_factory=session_factory,
+        )
+
+
+def test_mqtt_processes_simulator_heartbeat():
+    import json
+    from app.services.mqtt_subscriber import process_mqtt_message
+
+    heartbeat = {
+        "schema_version": "1.0",
+        "timestamp_utc": "2026-10-30T13:10:00Z",
+        "active_beds": 30,
+        "simulation_speed_multiplier": 1.0,
+        "seed": 2026,
+    }
+
+    result = process_mqtt_message(
+        topic="oujai/v1/sim/status",
+        payload=json.dumps(heartbeat).encode("utf-8"),
+    )
+
+    assert result["message_type"] == "heartbeat"
+    assert result["active_beds"] == 30
+    assert result["seed"] == 2026
