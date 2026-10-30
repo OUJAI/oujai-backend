@@ -93,3 +93,177 @@ def test_get_beds_reflects_persisted_database_changes(database_client):
     )
 
     assert bed["operational_state"] == "CLEANING"
+
+from app.models.db_models import BedStateTransition, SyntheticEpisode
+
+
+def test_patch_bed_state_persists_database_change_and_audit_record(database_client):
+    client, session_factory = database_client
+
+    response = client.patch(
+        "/api/v1/beds/ER-01/state",
+        json={
+            "target_state": "CLEANING",
+            "actor_role": "Nurse",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["operational_state"] == "CLEANING"
+
+    with session_factory() as db:
+        bed = db.get(Bed, "ER-01")
+        assert bed.operational_state == "CLEANING"
+
+        transition = db.query(BedStateTransition).filter_by(
+            bed_id="ER-01"
+        ).one()
+
+        assert transition.from_state == "AVAILABLE"
+        assert transition.to_state == "CLEANING"
+        assert transition.trigger_source == "STAFF_API"
+        assert transition.actor_user_id is None
+
+
+def test_patch_bed_state_rejects_unauthorized_roles(database_client):
+    client, session_factory = database_client
+
+    for role in ["Viewer", "Doctor"]:
+        response = client.patch(
+            "/api/v1/beds/ER-01/state",
+            json={
+                "target_state": "CLEANING",
+                "actor_role": role,
+            },
+        )
+
+        assert response.status_code == 403
+
+    with session_factory() as db:
+        bed = db.get(Bed, "ER-01")
+        assert bed.operational_state == "AVAILABLE"
+
+        transitions = db.query(BedStateTransition).filter_by(
+            bed_id="ER-01"
+        ).count()
+
+        assert transitions == 0
+
+
+def test_patch_bed_state_returns_404_for_unknown_bed(database_client):
+    client, _ = database_client
+
+    response = client.patch(
+        "/api/v1/beds/UNKNOWN-99/state",
+        json={
+            "target_state": "CLEANING",
+            "actor_role": "Nurse",
+        },
+    )
+
+    assert response.status_code == 404
+
+
+def test_occupied_transition_requires_existing_synthetic_episode(database_client):
+    client, session_factory = database_client
+
+    missing_episode_response = client.patch(
+        "/api/v1/beds/ER-01/state",
+        json={
+            "target_state": "OCCUPIED",
+            "actor_role": "Nurse",
+            "episode_id": "EPI-MISSING",
+        },
+    )
+
+    assert missing_episode_response.status_code == 400
+
+    with session_factory() as db:
+        db.add(
+            SyntheticEpisode(
+                episode_id="EPI-TEST-001",
+                synthetic_patient_code="SYN-PAT-001",
+                age_bracket="18-25",
+                acuity_level=3,
+            )
+        )
+        db.commit()
+
+    response = client.patch(
+        "/api/v1/beds/ER-01/state",
+        json={
+            "target_state": "OCCUPIED",
+            "actor_role": "Nurse",
+            "episode_id": "EPI-TEST-001",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["operational_state"] == "OCCUPIED"
+    assert response.json()["active_episode_id"] == "EPI-TEST-001"
+
+    with session_factory() as db:
+        bed = db.get(Bed, "ER-01")
+        assert bed.operational_state == "OCCUPIED"
+        assert bed.active_episode_id == "EPI-TEST-001"
+
+        transition = db.query(BedStateTransition).filter_by(
+            bed_id="ER-01"
+        ).one()
+
+        assert transition.episode_id == "EPI-TEST-001"
+        assert transition.from_state == "AVAILABLE"
+        assert transition.to_state == "OCCUPIED"
+
+
+def test_transition_preserves_previous_episode_in_audit_history(database_client):
+    client, session_factory = database_client
+
+    with session_factory() as db:
+        db.add(
+            SyntheticEpisode(
+                episode_id="EPI-AUDIT-001",
+                synthetic_patient_code="SYN-AUDIT-001",
+                age_bracket="18-25",
+                acuity_level=3,
+            )
+        )
+        db.commit()
+
+    occupied_response = client.patch(
+        "/api/v1/beds/ER-01/state",
+        json={
+            "target_state": "OCCUPIED",
+            "actor_role": "Nurse",
+            "episode_id": "EPI-AUDIT-001",
+        },
+    )
+    assert occupied_response.status_code == 200
+
+    cleaning_response = client.patch(
+        "/api/v1/beds/ER-01/state",
+        json={
+            "target_state": "CLEANING",
+            "actor_role": "Nurse",
+        },
+    )
+    assert cleaning_response.status_code == 200
+    assert cleaning_response.json()["active_episode_id"] is None
+
+    with session_factory() as db:
+        transitions = (
+            db.query(BedStateTransition)
+            .filter_by(bed_id="ER-01")
+            .order_by(BedStateTransition.id)
+            .all()
+        )
+
+        assert len(transitions) == 2
+
+        assert transitions[0].from_state == "AVAILABLE"
+        assert transitions[0].to_state == "OCCUPIED"
+        assert transitions[0].episode_id == "EPI-AUDIT-001"
+
+        assert transitions[1].from_state == "OCCUPIED"
+        assert transitions[1].to_state == "CLEANING"
+        assert transitions[1].episode_id == "EPI-AUDIT-001"
