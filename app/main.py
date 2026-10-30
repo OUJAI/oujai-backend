@@ -1,4 +1,8 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends
+from sqlalchemy.orm import Session
+
+from app.db.session import get_db
+from app.repositories.beds import list_beds as fetch_beds
 from app.models.domain import build_initial_30_beds, Department
 from app.schemas.payloads import BedStateUpdateRequest, TelemetryEventSchema
 from app.services.bed_state_machine import process_sensor_telemetry, update_bed_operational_state
@@ -24,8 +28,8 @@ def health_check():
     }
 
 @app.get("/api/v1/beds")
-def list_beds():
-    return [bed.__dict__ for bed in BEDS_STORE.values()]
+def list_beds(db: Session = Depends(get_db)):
+    return fetch_beds(db)
 
 @app.patch("/api/v1/beds/{bed_id}/state")
 def patch_bed_state(bed_id: str, req: BedStateUpdateRequest):
