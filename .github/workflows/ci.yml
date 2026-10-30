@@ -1,4 +1,4 @@
-name: oujai-backend-ci
+﻿name: oujai-backend-ci
 on:
   push:
     branches: [main]
@@ -12,5 +12,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install -r requirements.txt
-      - run: pytest -v
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Run unit tests
+        env:
+          PYTHONPATH: .
+        run: python -m pytest -v
