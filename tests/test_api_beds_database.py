@@ -10,7 +10,7 @@ from app.db.session import get_db
 from app.db.seed import seed_beds
 from app.main import app
 from app.models import db_models  # noqa: F401
-from app.models.db_models import Bed
+from app.models.db_models import Bed, BedStateTransition, OperationalAlert, SyntheticEpisode, TelemetryEvent
 
 
 @pytest.fixture
@@ -94,7 +94,6 @@ def test_get_beds_reflects_persisted_database_changes(database_client):
 
     assert bed["operational_state"] == "CLEANING"
 
-from app.models.db_models import BedStateTransition, SyntheticEpisode
 
 
 def test_patch_bed_state_persists_database_change_and_audit_record(database_client):
@@ -267,3 +266,186 @@ def test_transition_preserves_previous_episode_in_audit_history(database_client)
         assert transitions[1].from_state == "OCCUPIED"
         assert transitions[1].to_state == "CLEANING"
         assert transitions[1].episode_id == "EPI-AUDIT-001"
+
+
+
+def test_telemetry_persists_event_and_alert_without_overwriting_cleaning(database_client):
+    client, session_factory = database_client
+
+    with session_factory() as db:
+        bed = db.get(Bed, "ER-01")
+        bed.operational_state = "CLEANING"
+        db.commit()
+
+    response = client.post(
+        "/api/v1/telemetry/ingest",
+        json={
+            "schema_version": "1.0",
+            "event_id": "evt-syn-test-cleaning",
+            "timestamp_utc": "2026-10-30T12:00:00Z",
+            "department": "ER",
+            "bed_id": "ER-01",
+            "pressure_kpa": 5.1,
+            "occupied_signal": True,
+            "sensor_health": "OK",
+            "battery_pct": 95,
+            "is_synthetic": True,
+        },
+    )
+
+    assert response.status_code == 200
+
+    body = response.json()
+    assert body["operational_state_after"] == "CLEANING"
+    assert body["sensor_state_after"] == "OCCUPIED_SIGNAL"
+    assert body["state_overwritten"] is False
+    assert body["alert_severity"] == "CRITICAL"
+
+    with session_factory() as db:
+        bed = db.get(Bed, "ER-01")
+        assert bed.operational_state == "CLEANING"
+        assert bed.last_sensor_state == "OCCUPIED_SIGNAL"
+
+        telemetry = db.query(TelemetryEvent).filter_by(
+            event_id="evt-syn-test-cleaning"
+        ).one()
+
+        assert telemetry.pressure_kpa == 5.1
+        assert telemetry.occupied_signal is True
+        assert telemetry.sensor_health == "OK"
+
+        alert = db.query(OperationalAlert).filter_by(
+            bed_id="ER-01"
+        ).one()
+
+        assert alert.severity == "CRITICAL"
+        assert alert.alert_type == "PROTECTED_STATE_OCCUPANCY"
+        assert alert.status == "OPEN"
+
+
+def test_telemetry_persists_sensor_fault_and_warning_alert(database_client):
+    client, session_factory = database_client
+
+    response = client.post(
+        "/api/v1/telemetry/ingest",
+        json={
+            "event_id": "evt-syn-test-fault",
+            "timestamp_utc": "2026-10-30T12:05:00Z",
+            "department": "ICU",
+            "bed_id": "ICU-01",
+            "pressure_kpa": 0.0,
+            "occupied_signal": False,
+            "sensor_health": "SENSOR_FAULT",
+            "battery_pct": 90,
+            "is_synthetic": True,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["sensor_state_after"] == "SENSOR_FAULT"
+    assert response.json()["alert_severity"] == "WARNING"
+
+    with session_factory() as db:
+        bed = db.get(Bed, "ICU-01")
+        assert bed.last_sensor_state == "SENSOR_FAULT"
+
+        alert = db.query(OperationalAlert).filter_by(
+            bed_id="ICU-01"
+        ).one()
+
+        assert alert.alert_type == "SENSOR_FAULT"
+        assert alert.severity == "WARNING"
+
+
+def test_normal_empty_signal_is_saved_without_alert(database_client):
+    client, session_factory = database_client
+
+    response = client.post(
+        "/api/v1/telemetry/ingest",
+        json={
+            "event_id": "evt-syn-test-empty",
+            "timestamp_utc": "2026-10-30T12:10:00Z",
+            "department": "GW",
+            "bed_id": "GW-01",
+            "pressure_kpa": 0.1,
+            "occupied_signal": False,
+            "sensor_health": "OK",
+            "battery_pct": 98,
+            "is_synthetic": True,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["sensor_state_after"] == "EMPTY_SIGNAL"
+    assert response.json()["alert_severity"] is None
+
+    with session_factory() as db:
+        assert db.query(TelemetryEvent).filter_by(
+            event_id="evt-syn-test-empty"
+        ).count() == 1
+
+        assert db.query(OperationalAlert).filter_by(
+            bed_id="GW-01"
+        ).count() == 0
+
+
+def test_telemetry_rejects_department_mismatch(database_client):
+    client, session_factory = database_client
+
+    response = client.post(
+        "/api/v1/telemetry/ingest",
+        json={
+            "event_id": "evt-syn-test-mismatch",
+            "timestamp_utc": "2026-10-30T12:15:00Z",
+            "department": "ICU",
+            "bed_id": "ER-01",
+            "pressure_kpa": 4.0,
+            "occupied_signal": True,
+            "sensor_health": "OK",
+        },
+    )
+
+    assert response.status_code == 400
+
+    with session_factory() as db:
+        assert db.query(TelemetryEvent).filter_by(
+            event_id="evt-syn-test-mismatch"
+        ).count() == 0
+
+
+def test_telemetry_returns_404_for_unknown_bed(database_client):
+    client, _ = database_client
+
+    response = client.post(
+        "/api/v1/telemetry/ingest",
+        json={
+            "event_id": "evt-syn-test-unknown",
+            "timestamp_utc": "2026-10-30T12:20:00Z",
+            "department": "ER",
+            "bed_id": "ER-99",
+            "pressure_kpa": 3.5,
+            "occupied_signal": True,
+            "sensor_health": "OK",
+        },
+    )
+
+    assert response.status_code == 404
+
+
+def test_telemetry_rejects_timestamp_without_timezone(database_client):
+    client, _ = database_client
+
+    response = client.post(
+        "/api/v1/telemetry/ingest",
+        json={
+            "event_id": "evt-syn-test-naive",
+            "timestamp_utc": "2026-10-30T12:25:00",
+            "department": "ER",
+            "bed_id": "ER-01",
+            "pressure_kpa": 3.5,
+            "occupied_signal": True,
+            "sensor_health": "OK",
+        },
+    )
+
+    assert response.status_code == 400

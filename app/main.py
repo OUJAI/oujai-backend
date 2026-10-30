@@ -7,8 +7,8 @@ from app.repositories.beds import (
     list_beds as fetch_beds,
     transition_bed_state,
 )
+from app.repositories.telemetry import ingest_telemetry_event
 from app.schemas.payloads import BedStateUpdateRequest, TelemetryEventSchema
-from app.services.bed_state_machine import process_sensor_telemetry
 
 
 app = FastAPI(
@@ -63,17 +63,13 @@ def patch_bed_state(
 
 
 @app.post("/api/v1/telemetry/ingest")
-def ingest_telemetry(event: TelemetryEventSchema):
-    if event.bed_id not in BEDS_STORE:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Bed {event.bed_id} not found",
-        )
-
-    result = process_sensor_telemetry(
-        BEDS_STORE[event.bed_id],
-        occupied_signal=event.occupied_signal,
-        sensor_health=event.sensor_health,
-    )
-
-    return result.__dict__
+def ingest_telemetry(
+    event: TelemetryEventSchema,
+    db: Session = Depends(get_db),
+):
+    try:
+        return ingest_telemetry_event(db, event)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
