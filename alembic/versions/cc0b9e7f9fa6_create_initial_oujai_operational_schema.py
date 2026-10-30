@@ -1,7 +1,7 @@
 """create initial OUJAI operational schema
 
 Revision ID: cc0b9e7f9fa6
-Revises: 
+Revises:
 Create Date: 2026-10-30 23:39:36.049803
 """
 
