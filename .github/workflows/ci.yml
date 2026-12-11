@@ -1,6 +1,7 @@
 name: oujai-backend-ci
 
 on:
+  workflow_dispatch:
   push:
     branches: [main, phase-2.1-backend-hardening-agent]
   pull_request:
