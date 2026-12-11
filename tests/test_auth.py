@@ -6,7 +6,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app import core.security as security
+import app.core.security as security
 from app.core.security import hash_password
 from app.db.base import Base
 from app.db.session import get_db
