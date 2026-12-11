@@ -41,13 +41,22 @@ The API listens on http://127.0.0.1:8000. Health: GET /api/v1/health. OpenAPI: /
 
 ## Create an application user
 
+Create a hospital-wide administrator:
+
 ~~~powershell
 .\.venv\Scripts\python.exe -m app.db.create_user --username admin --role ADMIN
 ~~~
 
-Supported stored role codes: ADMIN, BED_MANAGER, NURSE, DOCTOR, VIEWER. The command prompts for a password of at least 12 characters.
+Create a department-scoped user (the department is mandatory for every non-ADMIN role):
 
-## Authentication and APIs
+~~~powershell
+.\.venv\Scripts\python.exe -m app.db.create_user --username er-nurse --role NURSE --department ER
+.\.venv\Scripts\python.exe -m app.db.create_user --username icu-manager --role BED_MANAGER --department ICU
+~~~
+
+Supported stored role codes: ADMIN, BED_MANAGER, NURSE, DOCTOR, VIEWER. Supported departments: ER, ICU, GW. The command prompts for a password of at least 12 characters.
+
+## Authentication, authorization, and APIs
 
 - POST /api/v1/auth/token — exchange username/password for a short-lived JWT.
 - GET /api/v1/beds — requires a valid bearer token with beds:read.
@@ -57,7 +66,16 @@ Supported stored role codes: ADMIN, BED_MANAGER, NURSE, DOCTOR, VIEWER. The comm
 
 The token contains the user subject and expiry. The backend reloads the user from PostgreSQL on each protected request and derives the current role from that database record. Client-supplied actor_role / actor_user_id fields are rejected.
 
-The role-to-permission mapping in app/core/security.py preserves the existing project behavior; the final role/action matrix remains subject to explicit contract approval.
+### Department access policy
+
+- ADMIN has hospital-wide access to all departments.
+- BED_MANAGER, NURSE, DOCTOR, and VIEWER are restricted to their assigned department for bed inventory reads.
+- Bed state changes are restricted to the assigned department and still require the role's beds:write permission.
+- Non-ADMIN users with a missing or invalid department assignment are denied bed access (HTTP 403).
+- A bed outside the caller's department is treated as not found (HTTP 404) to avoid disclosing another department's bed identifiers.
+- Department scope is derived from the authenticated database user record; it is never accepted from request payloads or query parameters.
+
+The role-to-permission mapping in app/core/security.py remains separate from department scope: department assignment does not grant an action that the user's role does not permit.
 
 ## Data integrity
 

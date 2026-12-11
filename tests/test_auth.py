@@ -34,6 +34,7 @@ def auth_client(monkeypatch):
                 username="nurse.test",
                 password_hash=hash_password("test-password-123"),
                 role="NURSE",
+                assigned_department="ER",
                 is_active=True,
             )
         )
@@ -56,7 +57,7 @@ def auth_client(monkeypatch):
         engine.dispose()
 
 
-def test_login_issues_token_and_token_reads_bed_inventory(auth_client):
+def test_login_issues_token_and_token_reads_assigned_department_beds(auth_client):
     login = auth_client.post(
         "/api/v1/auth/token",
         json={"username": "nurse.test", "password": "test-password-123"},
@@ -71,7 +72,9 @@ def test_login_issues_token_and_token_reads_bed_inventory(auth_client):
         headers={"Authorization": f"Bearer {payload['access_token']}"},
     )
     assert response.status_code == 200
-    assert len(response.json()) == 30
+    beds = response.json()
+    assert len(beds) == 10
+    assert {bed["department"] for bed in beds} == {"ER"}
 
 
 def test_invalid_login_is_rejected(auth_client):
@@ -109,3 +112,17 @@ def test_bed_state_update_uses_database_actor_identity(auth_client):
     )
     assert response.status_code == 200
     assert response.json()["operational_state"] == "CLEANING"
+
+
+def test_authenticated_user_cannot_change_bed_in_another_department(auth_client):
+    login = auth_client.post(
+        "/api/v1/auth/token",
+        json={"username": "nurse.test", "password": "test-password-123"},
+    )
+    token = login.json()["access_token"]
+    response = auth_client.patch(
+        "/api/v1/beds/ICU-01/state",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"target_state": "CLEANING"},
+    )
+    assert response.status_code == 404

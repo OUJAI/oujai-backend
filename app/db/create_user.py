@@ -9,14 +9,18 @@ from app.models.db_models import User
 
 
 ROLES = ("ADMIN", "BED_MANAGER", "NURSE", "DOCTOR", "VIEWER")
+DEPARTMENTS = ("ER", "ICU", "GW")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Create a local OUJAI application user.")
     parser.add_argument("--username", required=True)
     parser.add_argument("--role", required=True, choices=ROLES)
-    parser.add_argument("--department", choices=("ER", "ICU", "GW"))
+    parser.add_argument("--department", choices=DEPARTMENTS)
     args = parser.parse_args()
+
+    if args.role != "ADMIN" and args.department is None:
+        parser.error("A department is required for every non-ADMIN user.")
 
     password = getpass("Password (minimum 12 characters): ")
     confirmation = getpass("Confirm password: ")
@@ -38,6 +42,10 @@ def main() -> None:
         db.commit()
 
     print(f"Created {args.role} user: {args.username}")
+    if args.role == "ADMIN":
+        print("Access scope: all departments")
+    else:
+        print(f"Access scope: {args.department}")
 
 
 if __name__ == "__main__":

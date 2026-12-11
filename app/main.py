@@ -4,7 +4,12 @@ from fastapi import Depends, FastAPI, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.security import create_access_token, require_permission, verify_password
+from app.core.security import (
+    create_access_token,
+    get_accessible_department,
+    require_permission,
+    verify_password,
+)
 from app.db.session import get_db
 from app.models.db_models import Bed, User
 from app.models.domain import Department, UserRole
@@ -66,9 +71,10 @@ def issue_access_token(request: LoginRequest, db: Session = Depends(get_db)):
 @app.get("/api/v1/beds")
 def list_beds(
     db: Session = Depends(get_db),
-    _actor: User = Depends(require_permission("beds:read")),
+    actor: User = Depends(require_permission("beds:read")),
 ):
-    return fetch_beds(db)
+    department_scope = get_accessible_department(actor)
+    return fetch_beds(db, department=department_scope)
 
 
 @app.patch("/api/v1/beds/{bed_id}/state")
@@ -78,6 +84,7 @@ def patch_bed_state(
     db: Session = Depends(get_db),
     actor: User = Depends(require_permission("beds:write")),
 ):
+    department_scope = get_accessible_department(actor)
     try:
         return transition_bed_state(
             db=db,
@@ -86,6 +93,7 @@ def patch_bed_state(
             actor_role=UserRole[actor.role],
             episode_id=req.episode_id,
             actor_user_id=actor.id,
+            allowed_department=department_scope,
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

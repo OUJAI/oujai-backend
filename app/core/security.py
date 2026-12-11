@@ -24,6 +24,8 @@ ROLE_PERMISSIONS: dict[UserRole, set[str]] = {
     UserRole.VIEWER: {"beds:read", "forecasts:read"},
 }
 
+VALID_DEPARTMENTS = frozenset({"ER", "ICU", "GW"})
+
 JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "")
 JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
@@ -33,6 +35,28 @@ _bearer = HTTPBearer(auto_error=False)
 
 def has_permission(role: UserRole, permission: str) -> bool:
     return permission in ROLE_PERMISSIONS.get(role, set())
+
+
+def get_accessible_department(user: User) -> str | None:
+    """Return the user's department scope; None means hospital-wide ADMIN access."""
+    try:
+        role = UserRole[user.role]
+    except KeyError:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User role is not recognized.",
+        )
+
+    if role is UserRole.ADMIN:
+        return None
+
+    if user.assigned_department not in VALID_DEPARTMENTS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="A valid department assignment is required.",
+        )
+
+    return user.assigned_department
 
 
 def hash_password(password: str) -> str:

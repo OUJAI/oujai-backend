@@ -27,8 +27,11 @@ def serialize_bed(bed: Bed) -> dict:
     }
 
 
-def list_beds(db: Session) -> list[dict]:
-    beds = db.scalars(select(Bed).order_by(Bed.bed_id)).all()
+def list_beds(db: Session, department: str | None = None) -> list[dict]:
+    statement = select(Bed)
+    if department is not None:
+        statement = statement.where(Bed.department == department)
+    beds = db.scalars(statement.order_by(Bed.bed_id)).all()
     return [serialize_bed(bed) for bed in beds]
 
 
@@ -39,13 +42,17 @@ def transition_bed_state(
     actor_role: UserRole,
     episode_id: str | None = None,
     actor_user_id: UUID | None = None,
+    allowed_department: str | None = None,
 ) -> dict:
     try:
         # PostgreSQL row-level locking serializes competing requests for this bed.
         bed = db.scalar(
             select(Bed).where(Bed.bed_id == bed_id).with_for_update()
         )
-        if bed is None:
+        if bed is None or (
+            allowed_department is not None and bed.department != allowed_department
+        ):
+            # Do not reveal whether a bed exists outside the caller's department.
             raise LookupError(f"Bed {bed_id} not found")
 
         if (
