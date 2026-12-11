@@ -1,124 +1,79 @@
-# OUJAI — Backend Modular Monolith (`oujai-backend`)
+# OUJAI Backend
 
-## 1. Project Name and Summary
-**`oujai-backend`** is the authoritative FastAPI modular monolith for **OUJAI — Hospital Digital Twin**. It manages the 30-bed hospital floor state (`ER`: 10, `ICU`: 8, `GW`: 12) in PostgreSQL 16, enforces 5-role JWT Role-Based Access Control (RBAC), consumes MQTT bed-pressure telemetry from Mosquitto, applies the Bed State Machine and operational alert rules, serves REST APIs, and broadcasts real-time updates over WebSockets.
+FastAPI modular monolith for the OUJAI Integrated Hospital Operations Digital Twin.
 
-## 2. Purpose and Responsibilities
-- Provide authoritative relational persistence via SQLAlchemy 2.0 and Alembic migrations.
-- Enforce the **Bed State Machine** so raw MQTT pressure-sensor events (`OCCUPIED_SIGNAL` / `EMPTY_SIGNAL`) never overwrite staff-controlled states (`RESERVED`, `CLEANING`, `MAINTENANCE`).
-- Authenticate users via JWT and enforce RBAC across `Admin`, `Bed Manager`, `Nurse`, `Doctor`, and `Viewer` roles.
-- Expose REST endpoints (`/api/v1/*`) and the real-time WebSocket hub (`/ws/v1/operations`).
+## MVP-1 boundaries
 
-## 3. Scope and Explicit Exclusions
-- **In Scope:** FastAPI modular monolith, SQLAlchemy models, Alembic migrations, JWT RBAC, MQTT consumer worker, REST routers, WebSocket broadcaster, and `pytest` unit/integration tests.
-- **Explicit Exclusions:** No microservices, no Redis, no Firebase Realtime Database, no Kubernetes manifests, and no real patient data.
+- One hospital branch with a canonical 30-bed inventory: ER 10, ICU 8, General Ward 12.
+- Synthetic data only. No real patient PII/PHI, diagnoses, clinical notes, or hospital exports.
+- Authenticated REST/JSON with polling or explicit refresh.
+- PostgreSQL 16 is the source of truth for operational bed state.
+- Physical IoT, MQTT, Mosquitto, and simulator ingestion are retired from the active MVP-1 runtime. Historical implementation files remain for traceability.
+- Forecasts and dashboards are synthetic operational demonstrations, not clinically validated decision support.
 
-## 4. Primary Owner and Supporting Contributors
-- **Primary Owner:** Member 1 — IT Student (`<GITHUB_USERNAME_IT>`)
-- **Supporting Contributors:**
-  - Member 2 — DS-1 (`<GITHUB_USERNAME_DS1>`): MQTT payload integration & seed verification
-  - Member 3 — DS-2 (`<GITHUB_USERNAME_DS2>`): Forecast model loader & `/api/v1/forecasts/demand` integration
+## Runtime
 
-## 5. Technology Stack and Prerequisites
 - Python 3.11+
-- FastAPI 0.110+, Uvicorn, Pydantic v2
-- SQLAlchemy 2.0+, Alembic, `psycopg[binary]` (PostgreSQL 16)
-- `python-jose[cryptography]`, `passlib[bcrypt]` (JWT & password hashing)
-- `paho-mqtt` 2.0+ (Mosquitto telemetry consumer)
-- `pytest`, `httpx` (Testing)
+- FastAPI / Uvicorn
+- SQLAlchemy 2.x / Alembic
+- PostgreSQL 16 via psycopg
+- Signed JWT bearer tokens
 
-## 6. Installation and Setup Instructions
-```bash
-git clone https://github.com/oujai/oujai-backend.git
-cd oujai-backend
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-```
+## Local setup
 
-## 7. Required Environment Variables
-See [`.env.example`](./.env.example):
-- `DATABASE_URL`: PostgreSQL connection string (default local dev uses `postgresql+psycopg://oujai_user:oujai_dev_pass_change_me@localhost:5432/oujai_db`; tests support SQLite in-memory fallback).
-- `JWT_SECRET_KEY`: Random 256-bit secret key for signing JWT tokens (never commit real secrets).
-- `MQTT_BROKER_HOST` / `MQTT_BROKER_PORT`: Mosquitto broker address (`localhost` / `1883`).
+Create a virtual environment and install dependencies:
 
-## 8. Exact Commands to Run the Repository Locally
-```bash
-# Start the FastAPI development server
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
-```
+~~~powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
+~~~
 
-## 9. Expected Successful Startup Result
-- Server logs `Application startup complete` on `http://0.0.0.0:8000`.
-- `GET http://localhost:8000/api/v1/health` returns:
-  ```json
-  {"status": "healthy", "service": "oujai-backend", "total_beds": 30, "departments": {"ER": 10, "ICU": 8, "GW": 12}}
-  ```
-- Interactive OpenAPI docs are available at `http://localhost:8000/docs`.
+Set DATABASE_URL and a unique JWT_SECRET_KEY of at least 32 characters in .env. Apply migrations and seed the 30-bed inventory:
 
-## 10. Testing Commands and Expected Results
-```bash
-pytest -v
-```
-Expected result: All tests in `tests/test_bed_state_machine.py` and `tests/test_api_health_and_rbac.py` pass (`PASSED`), verifying the 30-bed inventory, RBAC role guards, and the rule that MQTT telemetry cannot overwrite `CLEANING`, `MAINTENANCE`, or `RESERVED` states.
+~~~powershell
+.\.venv\Scripts\alembic.exe upgrade head
+.\.venv\Scripts\python.exe -m app.db.seed
+.\.venv\Scripts\uvicorn.exe app.main:app --reload
+~~~
 
-## 11. Folder Structure
-```text
-oujai-backend/
-├── .env.example                        # Template environment variables (safe placeholders)
-├── .gitignore                          # Python & environment ignore rules
-├── Dockerfile                          # Production/local container definition
-├── README.md                           # Repository documentation
-├── alembic/
-│   └── README.md                       # Migration workflow instructions
-├── app/
-│   ├── __init__.py
-│   ├── main.py                         # FastAPI application entrypoint & routes
-│   ├── api/
-│   │   └── __init__.py
-│   ├── core/
-│   │   ├── config.py                   # Environment settings via Pydantic
-│   │   └── security.py                 # Five-role RBAC definitions & permission matrix
-│   ├── models/
-│   │   └── domain.py                   # Enumerations & domain structures for 30 beds
-│   ├── schemas/
-│   │   └── payloads.py                 # Pydantic v2 REST, MQTT & WebSocket schemas
-│   └── services/
-│       └── bed_state_machine.py        # Authoritative Bed State vs Sensor Signal logic
-├── requirements.txt                    # Python dependencies
-└── tests/
-    ├── test_api_health_and_rbac.py     # API & RBAC verification tests
-    └── test_bed_state_machine.py       # Sensor-vs-Operational state protection tests
-```
+The API listens on http://127.0.0.1:8000. Health: GET /api/v1/health. OpenAPI: /docs.
 
-## 12. APIs, MQTT Topics, WebSocket Events, and Schemas Owned
-- **REST APIs:** `/api/v1/health`, `/api/v1/departments/summary`, `/api/v1/beds`, `/api/v1/beds/{bed_id}/state`, `/api/v1/alerts`, `/api/v1/analytics/kpis`, `/api/v1/forecasts/demand`
-- **WebSocket Hub:** `/ws/v1/operations`
-- **Consumed MQTT Topic:** `oujai/v1/beds/+/+/telemetry`
+## Create an application user
 
-## 13. Dependencies on Other OUJAI Repositories
-- [`oujai-docs`](https://github.com/oujai/oujai-docs): Implements canonical REST, WebSocket, and MQTT contracts.
-- [`oujai-iot-simulator`](https://github.com/oujai/oujai-iot-simulator): Consumes synthetic MQTT telemetry messages.
-- [`oujai-data-science`](https://github.com/oujai/oujai-data-science): Loads trained 24–72h bed-demand forecast artifacts and synthetic seed data.
-- [`oujai-infrastructure`](https://github.com/oujai/oujai-infrastructure): Orchestrated alongside PostgreSQL 16 and Mosquitto.
+~~~powershell
+.\.venv\Scripts\python.exe -m app.db.create_user --username admin --role ADMIN
+~~~
 
-## 14. How to Contribute
-Branch from `main` (`feat/<id>-<slug>`), ensure `pytest -v` passes with zero warnings, and submit a PR reviewed by Member 1 (IT).
+Supported stored role codes: ADMIN, BED_MANAGER, NURSE, DOCTOR, VIEWER. The command prompts for a password of at least 12 characters.
 
-## 15. Troubleshooting
-- **`ConnectionRefusedError` on MQTT startup:** If running standalone without Mosquitto, set `MQTT_ENABLED=false` in `.env` during unit testing.
-- **`403 Forbidden` on `PATCH /api/v1/beds/{bed_id}/state`:** Verify the bearer role is `ADMIN`, `BED_MANAGER`, or `NURSE` (`DOCTOR` and `VIEWER` cannot directly mutate bed housekeeping states).
+## Authentication and APIs
 
-## 16. Security and Synthetic-Data Requirements
-- Never log raw `Authorization` headers or JWT tokens.
-- Reject any episode payload containing non-synthetic patient identifiers (all synthetic patient codes must match `^PAT-SYN-[0-9]{4,}$`).
+- POST /api/v1/auth/token — exchange username/password for a short-lived JWT.
+- GET /api/v1/beds — requires a valid bearer token with beds:read.
+- PATCH /api/v1/beds/{bed_id}/state — requires a valid bearer token with beds:write.
+- GET /api/v1/health — database-backed health and actual inventory counts.
+- POST /api/v1/telemetry/ingest — retained as a deprecated route and returns HTTP 410; telemetry is not active in MVP-1.
 
-## 17. Definition of Done
-- [x] 30-bed floor initialized (`ER`: 10, `ICU`: 8, `GW`: 12).
-- [x] Bed State Machine blocks automatic sensor overwrite of `RESERVED`, `CLEANING`, and `MAINTENANCE`.
-- [x] 5 RBAC roles enforced and covered by automated `pytest` tests.
+The token contains the user subject and expiry. The backend reloads the user from PostgreSQL on each protected request and derives the current role from that database record. Client-supplied actor_role / actor_user_id fields are rejected.
 
-## 18. Related Repositories
-- Central Contracts: [`oujai-docs`](https://github.com/oujai/oujai-docs)
-- Infrastructure: [`oujai-infrastructure`](https://github.com/oujai/oujai-infrastructure)
+The role-to-permission mapping in app/core/security.py preserves the existing project behavior; the final role/action matrix remains subject to explicit contract approval.
+
+## Data integrity
+
+- Bed updates use PostgreSQL SELECT ... FOR UPDATE row locking.
+- Bed state and audit insertion are committed in one database transaction.
+- A PostgreSQL trigger rejects UPDATE and DELETE on bed_state_transitions.
+- The trigger is an application-level database safeguard; database owners/superusers remain privileged and must be tightly controlled.
+
+## Docker
+
+The Dockerfile runs as a non-root user, applies Alembic migrations, seeds beds idempotently, and starts Uvicorn. The Compose stack is maintained in oujai-infrastructure.
+
+## Tests
+
+~~~powershell
+.\.venv\Scripts\python.exe -m pytest -v
+~~~
+
+All fixtures use isolated synthetic SQLite databases. PostgreSQL-specific locking and append-only trigger behavior must also be verified in the Docker/PostgreSQL integration environment.
