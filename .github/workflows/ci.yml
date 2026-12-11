@@ -52,7 +52,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      APP_ENV: test
+      APP_ENV: development
       POSTGRES_USER: oujai_owner
       POSTGRES_DB: oujai_test
       APP_DB_USER: oujai_app
