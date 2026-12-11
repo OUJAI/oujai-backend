@@ -9,8 +9,7 @@ from app.db.session import get_db
 from app.models.db_models import Bed, User
 from app.models.domain import Department, UserRole
 from app.repositories.beds import list_beds as fetch_beds, transition_bed_state
-from app.repositories.telemetry import ingest_telemetry_event
-from app.schemas.payloads import BedStateUpdateRequest, LoginRequest, TelemetryEventSchema
+from app.schemas.payloads import BedStateUpdateRequest, LoginRequest
 
 logger = logging.getLogger("oujai-backend")
 
@@ -97,14 +96,9 @@ def patch_bed_state(
 
 
 @app.post("/api/v1/telemetry/ingest", deprecated=True)
-def ingest_telemetry(
-    event: TelemetryEventSchema,
-    db: Session = Depends(get_db),
-):
-    """Legacy synthetic-only endpoint; MQTT is not an active MVP-1 integration."""
-    try:
-        return ingest_telemetry_event(db, event)
-    except LookupError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+def legacy_telemetry_ingest():
+    """Retained legacy route; telemetry ingestion is disabled in MVP-1."""
+    raise HTTPException(
+        status_code=410,
+        detail="Telemetry ingestion is retired from the active MVP-1 scope.",
+    )
