@@ -10,6 +10,7 @@ from app import core.security as security
 from app.core.security import hash_password
 from app.db.base import Base
 from app.db.session import get_db
+from app.db.seed import seed_beds
 from app.main import app
 from app.models.db_models import User
 from app.models import db_models  # noqa: F401
@@ -37,6 +38,7 @@ def auth_client(monkeypatch):
             )
         )
         db.commit()
+        seed_beds(db)
 
     def override_get_db():
         with session_factory() as db:
