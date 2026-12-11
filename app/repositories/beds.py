@@ -28,10 +28,7 @@ def serialize_bed(bed: Bed) -> dict:
 
 
 def list_beds(db: Session) -> list[dict]:
-    beds = db.scalars(
-        select(Bed).order_by(Bed.bed_id)
-    ).all()
-
+    beds = db.scalars(select(Bed).order_by(Bed.bed_id)).all()
     return [serialize_bed(bed) for bed in beds]
 
 
@@ -43,20 +40,20 @@ def transition_bed_state(
     episode_id: str | None = None,
     actor_user_id: UUID | None = None,
 ) -> dict:
-    bed = db.get(Bed, bed_id)
-
-    if bed is None:
-        raise LookupError(f"Bed {bed_id} not found")
-
     try:
+        # PostgreSQL row-level locking serializes competing requests for this bed.
+        bed = db.scalar(
+            select(Bed).where(Bed.bed_id == bed_id).with_for_update()
+        )
+        if bed is None:
+            raise LookupError(f"Bed {bed_id} not found")
+
         if (
             target_state == OperationalBedState.OCCUPIED
             and episode_id
             and db.get(SyntheticEpisode, episode_id) is None
         ):
-            raise ValueError(
-                f"Synthetic episode {episode_id} does not exist."
-            )
+            raise ValueError(f"Synthetic episode {episode_id} does not exist.")
 
         domain_bed = BedRecord(
             bed_id=bed.bed_id,
@@ -96,9 +93,9 @@ def transition_bed_state(
                 )
             )
 
+        # The bed update and audit insert are committed atomically.
         db.commit()
         db.refresh(bed)
-
         return serialize_bed(bed)
 
     except Exception:

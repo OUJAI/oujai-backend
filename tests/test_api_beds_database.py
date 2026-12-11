@@ -1,4 +1,5 @@
 import pytest
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -7,10 +8,14 @@ from sqlalchemy.pool import StaticPool
 
 from app.db.base import Base
 from app.db.session import get_db
+from app.core.security import get_current_user
 from app.db.seed import seed_beds
 from app.main import app
 from app.models import db_models  # noqa: F401
-from app.models.db_models import Bed, BedStateTransition, OperationalAlert, SyntheticEpisode, TelemetryEvent
+from app.models.db_models import Bed, BedStateTransition, OperationalAlert, SyntheticEpisode, TelemetryEvent, User
+
+
+TEST_ACTOR = None
 
 
 @pytest.fixture
@@ -29,7 +34,10 @@ def database_client():
         expire_on_commit=False,
     )
 
+    global TEST_ACTOR
+    TEST_ACTOR = User(id=uuid4(), username="test-nurse", password_hash="test-hash", role="NURSE", is_active=True)
     with TestingSessionLocal() as db:
+        db.add(TEST_ACTOR)
         seed_beds(db)
 
     def override_get_db():
@@ -38,6 +46,7 @@ def database_client():
 
     previous_overrides = app.dependency_overrides.copy()
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = lambda: TEST_ACTOR
 
     try:
         with TestClient(app) as client:
@@ -45,6 +54,7 @@ def database_client():
     finally:
         app.dependency_overrides.clear()
         app.dependency_overrides.update(previous_overrides)
+        TEST_ACTOR = None
         Base.metadata.drop_all(engine)
         engine.dispose()
 
@@ -103,7 +113,6 @@ def test_patch_bed_state_persists_database_change_and_audit_record(database_clie
         "/api/v1/beds/ER-01/state",
         json={
             "target_state": "CLEANING",
-            "actor_role": "Nurse",
         },
     )
 
@@ -121,18 +130,18 @@ def test_patch_bed_state_persists_database_change_and_audit_record(database_clie
         assert transition.from_state == "AVAILABLE"
         assert transition.to_state == "CLEANING"
         assert transition.trigger_source == "STAFF_API"
-        assert transition.actor_user_id is None
+        assert transition.actor_user_id == TEST_ACTOR.id
 
 
 def test_patch_bed_state_rejects_unauthorized_roles(database_client):
     client, session_factory = database_client
 
-    for role in ["Viewer", "Doctor"]:
+    for role in ["VIEWER", "DOCTOR"]:
+        TEST_ACTOR.role = role
         response = client.patch(
             "/api/v1/beds/ER-01/state",
             json={
                 "target_state": "CLEANING",
-                "actor_role": role,
             },
         )
 
@@ -156,7 +165,6 @@ def test_patch_bed_state_returns_404_for_unknown_bed(database_client):
         "/api/v1/beds/UNKNOWN-99/state",
         json={
             "target_state": "CLEANING",
-            "actor_role": "Nurse",
         },
     )
 
@@ -170,7 +178,6 @@ def test_occupied_transition_requires_existing_synthetic_episode(database_client
         "/api/v1/beds/ER-01/state",
         json={
             "target_state": "OCCUPIED",
-            "actor_role": "Nurse",
             "episode_id": "EPI-MISSING",
         },
     )
@@ -192,7 +199,6 @@ def test_occupied_transition_requires_existing_synthetic_episode(database_client
         "/api/v1/beds/ER-01/state",
         json={
             "target_state": "OCCUPIED",
-            "actor_role": "Nurse",
             "episode_id": "EPI-TEST-001",
         },
     )
@@ -233,7 +239,6 @@ def test_transition_preserves_previous_episode_in_audit_history(database_client)
         "/api/v1/beds/ER-01/state",
         json={
             "target_state": "OCCUPIED",
-            "actor_role": "Nurse",
             "episode_id": "EPI-AUDIT-001",
         },
     )
@@ -243,7 +248,6 @@ def test_transition_preserves_previous_episode_in_audit_history(database_client)
         "/api/v1/beds/ER-01/state",
         json={
             "target_state": "CLEANING",
-            "actor_role": "Nurse",
         },
     )
     assert cleaning_response.status_code == 200
@@ -269,186 +273,10 @@ def test_transition_preserves_previous_episode_in_audit_history(database_client)
 
 
 
-def test_telemetry_persists_event_and_alert_without_overwriting_cleaning(database_client):
-    client, session_factory = database_client
-
-    with session_factory() as db:
-        bed = db.get(Bed, "ER-01")
-        bed.operational_state = "CLEANING"
-        db.commit()
-
-    response = client.post(
-        "/api/v1/telemetry/ingest",
-        json={
-            "schema_version": "1.0",
-            "event_id": "evt-syn-test-cleaning",
-            "timestamp_utc": "2026-10-30T12:00:00Z",
-            "department": "ER",
-            "bed_id": "ER-01",
-            "pressure_kpa": 5.1,
-            "occupied_signal": True,
-            "sensor_health": "OK",
-            "battery_pct": 95,
-            "is_synthetic": True,
-        },
-    )
-
-    assert response.status_code == 200
-
-    body = response.json()
-    assert body["operational_state_after"] == "CLEANING"
-    assert body["sensor_state_after"] == "OCCUPIED_SIGNAL"
-    assert body["state_overwritten"] is False
-    assert body["alert_severity"] == "CRITICAL"
-
-    with session_factory() as db:
-        bed = db.get(Bed, "ER-01")
-        assert bed.operational_state == "CLEANING"
-        assert bed.last_sensor_state == "OCCUPIED_SIGNAL"
-
-        telemetry = db.query(TelemetryEvent).filter_by(
-            event_id="evt-syn-test-cleaning"
-        ).one()
-
-        assert telemetry.pressure_kpa == 5.1
-        assert telemetry.occupied_signal is True
-        assert telemetry.sensor_health == "OK"
-
-        alert = db.query(OperationalAlert).filter_by(
-            bed_id="ER-01"
-        ).one()
-
-        assert alert.severity == "CRITICAL"
-        assert alert.alert_type == "PROTECTED_STATE_OCCUPANCY"
-        assert alert.status == "OPEN"
-
-
-def test_telemetry_persists_sensor_fault_and_warning_alert(database_client):
-    client, session_factory = database_client
-
-    response = client.post(
-        "/api/v1/telemetry/ingest",
-        json={
-            "event_id": "evt-syn-test-fault",
-            "timestamp_utc": "2026-10-30T12:05:00Z",
-            "department": "ICU",
-            "bed_id": "ICU-01",
-            "pressure_kpa": 0.0,
-            "occupied_signal": False,
-            "sensor_health": "SENSOR_FAULT",
-            "battery_pct": 90,
-            "is_synthetic": True,
-        },
-    )
-
-    assert response.status_code == 200
-    assert response.json()["sensor_state_after"] == "SENSOR_FAULT"
-    assert response.json()["alert_severity"] == "WARNING"
-
-    with session_factory() as db:
-        bed = db.get(Bed, "ICU-01")
-        assert bed.last_sensor_state == "SENSOR_FAULT"
-
-        alert = db.query(OperationalAlert).filter_by(
-            bed_id="ICU-01"
-        ).one()
-
-        assert alert.alert_type == "SENSOR_FAULT"
-        assert alert.severity == "WARNING"
-
-
-def test_normal_empty_signal_is_saved_without_alert(database_client):
-    client, session_factory = database_client
-
-    response = client.post(
-        "/api/v1/telemetry/ingest",
-        json={
-            "event_id": "evt-syn-test-empty",
-            "timestamp_utc": "2026-10-30T12:10:00Z",
-            "department": "GW",
-            "bed_id": "GW-01",
-            "pressure_kpa": 0.1,
-            "occupied_signal": False,
-            "sensor_health": "OK",
-            "battery_pct": 98,
-            "is_synthetic": True,
-        },
-    )
-
-    assert response.status_code == 200
-    assert response.json()["sensor_state_after"] == "EMPTY_SIGNAL"
-    assert response.json()["alert_severity"] is None
-
-    with session_factory() as db:
-        assert db.query(TelemetryEvent).filter_by(
-            event_id="evt-syn-test-empty"
-        ).count() == 1
-
-        assert db.query(OperationalAlert).filter_by(
-            bed_id="GW-01"
-        ).count() == 0
-
-
-def test_telemetry_rejects_department_mismatch(database_client):
-    client, session_factory = database_client
-
-    response = client.post(
-        "/api/v1/telemetry/ingest",
-        json={
-            "event_id": "evt-syn-test-mismatch",
-            "timestamp_utc": "2026-10-30T12:15:00Z",
-            "department": "ICU",
-            "bed_id": "ER-01",
-            "pressure_kpa": 4.0,
-            "occupied_signal": True,
-            "sensor_health": "OK",
-        },
-    )
-
-    assert response.status_code == 400
-
-    with session_factory() as db:
-        assert db.query(TelemetryEvent).filter_by(
-            event_id="evt-syn-test-mismatch"
-        ).count() == 0
-
-
-def test_telemetry_returns_404_for_unknown_bed(database_client):
+def test_legacy_telemetry_endpoint_is_disabled(database_client):
     client, _ = database_client
-
-    response = client.post(
-        "/api/v1/telemetry/ingest",
-        json={
-            "event_id": "evt-syn-test-unknown",
-            "timestamp_utc": "2026-10-30T12:20:00Z",
-            "department": "ER",
-            "bed_id": "ER-99",
-            "pressure_kpa": 3.5,
-            "occupied_signal": True,
-            "sensor_health": "OK",
-        },
-    )
-
-    assert response.status_code == 404
-
-
-def test_telemetry_rejects_timestamp_without_timezone(database_client):
-    client, _ = database_client
-
-    response = client.post(
-        "/api/v1/telemetry/ingest",
-        json={
-            "event_id": "evt-syn-test-naive",
-            "timestamp_utc": "2026-10-30T12:25:00",
-            "department": "ER",
-            "bed_id": "ER-01",
-            "pressure_kpa": 3.5,
-            "occupied_signal": True,
-            "sensor_health": "OK",
-        },
-    )
-
-    assert response.status_code == 400
+    response = client.post("/api/v1/telemetry/ingest", json={})
+    assert response.status_code == 410
 
 
 def test_mqtt_telemetry_topic_persists_event_in_database(database_client):
