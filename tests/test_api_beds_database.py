@@ -1,4 +1,5 @@
 import pytest
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -7,10 +8,14 @@ from sqlalchemy.pool import StaticPool
 
 from app.db.base import Base
 from app.db.session import get_db
+from app.core.security import get_current_user
 from app.db.seed import seed_beds
 from app.main import app
 from app.models import db_models  # noqa: F401
-from app.models.db_models import Bed, BedStateTransition, OperationalAlert, SyntheticEpisode, TelemetryEvent
+from app.models.db_models import Bed, BedStateTransition, OperationalAlert, SyntheticEpisode, TelemetryEvent, User
+
+
+TEST_ACTOR = None
 
 
 @pytest.fixture
@@ -29,7 +34,10 @@ def database_client():
         expire_on_commit=False,
     )
 
+    global TEST_ACTOR
+    TEST_ACTOR = User(id=uuid4(), username="test-nurse", password_hash="test-hash", role="NURSE", is_active=True)
     with TestingSessionLocal() as db:
+        db.add(TEST_ACTOR)
         seed_beds(db)
 
     def override_get_db():
@@ -38,6 +46,7 @@ def database_client():
 
     previous_overrides = app.dependency_overrides.copy()
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_current_user] = lambda: TEST_ACTOR
 
     try:
         with TestClient(app) as client:
@@ -45,6 +54,7 @@ def database_client():
     finally:
         app.dependency_overrides.clear()
         app.dependency_overrides.update(previous_overrides)
+        TEST_ACTOR = None
         Base.metadata.drop_all(engine)
         engine.dispose()
 
@@ -103,7 +113,6 @@ def test_patch_bed_state_persists_database_change_and_audit_record(database_clie
         "/api/v1/beds/ER-01/state",
         json={
             "target_state": "CLEANING",
-            "actor_role": "Nurse",
         },
     )
 
@@ -121,18 +130,18 @@ def test_patch_bed_state_persists_database_change_and_audit_record(database_clie
         assert transition.from_state == "AVAILABLE"
         assert transition.to_state == "CLEANING"
         assert transition.trigger_source == "STAFF_API"
-        assert transition.actor_user_id is None
+        assert transition.actor_user_id == TEST_ACTOR.id
 
 
 def test_patch_bed_state_rejects_unauthorized_roles(database_client):
     client, session_factory = database_client
 
-    for role in ["Viewer", "Doctor"]:
+    for role in ["VIEWER", "DOCTOR"]:
+        TEST_ACTOR.role = role
         response = client.patch(
             "/api/v1/beds/ER-01/state",
             json={
                 "target_state": "CLEANING",
-                "actor_role": role,
             },
         )
 
@@ -156,7 +165,6 @@ def test_patch_bed_state_returns_404_for_unknown_bed(database_client):
         "/api/v1/beds/UNKNOWN-99/state",
         json={
             "target_state": "CLEANING",
-            "actor_role": "Nurse",
         },
     )
 
@@ -170,7 +178,6 @@ def test_occupied_transition_requires_existing_synthetic_episode(database_client
         "/api/v1/beds/ER-01/state",
         json={
             "target_state": "OCCUPIED",
-            "actor_role": "Nurse",
             "episode_id": "EPI-MISSING",
         },
     )
@@ -192,7 +199,6 @@ def test_occupied_transition_requires_existing_synthetic_episode(database_client
         "/api/v1/beds/ER-01/state",
         json={
             "target_state": "OCCUPIED",
-            "actor_role": "Nurse",
             "episode_id": "EPI-TEST-001",
         },
     )
@@ -233,7 +239,6 @@ def test_transition_preserves_previous_episode_in_audit_history(database_client)
         "/api/v1/beds/ER-01/state",
         json={
             "target_state": "OCCUPIED",
-            "actor_role": "Nurse",
             "episode_id": "EPI-AUDIT-001",
         },
     )
@@ -243,7 +248,6 @@ def test_transition_preserves_previous_episode_in_audit_history(database_client)
         "/api/v1/beds/ER-01/state",
         json={
             "target_state": "CLEANING",
-            "actor_role": "Nurse",
         },
     )
     assert cleaning_response.status_code == 200
