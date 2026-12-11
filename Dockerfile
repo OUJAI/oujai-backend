@@ -6,20 +6,21 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN groupadd --system app && useradd --system --gid app --home-dir /app app
+RUN groupadd --system --gid 10001 app \
+    && useradd --system --uid 10001 --gid 10001 --home-dir /app --no-create-home app
 
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY --chown=app:app app/ ./app/
-COPY --chown=app:app alembic/ ./alembic/
-COPY --chown=app:app alembic.ini ./
+COPY --chown=10001:10001 app/ ./app/
+COPY --chown=10001:10001 alembic/ ./alembic/
+COPY --chown=10001:10001 alembic.ini ./
 
-USER app
+USER 10001:10001
 
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)" || exit 1
 
-CMD ["sh", "-c", "python -m app.db.bootstrap_roles && DATABASE_URL=\"$MIGRATION_DATABASE_URL\" alembic upgrade head && python -m app.db.grant_app_permissions && python -m app.db.seed && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

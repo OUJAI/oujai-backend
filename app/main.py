@@ -1,9 +1,13 @@
 import logging
 
 from fastapi import Depends, FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.security import (
     create_access_token,
     get_accessible_department,
@@ -24,13 +28,33 @@ app = FastAPI(
     description="FastAPI modular monolith for the synthetic 30-bed OUJAI operational digital twin.",
 )
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=list(settings.cors_allowed_origins),
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+
 
 @app.get("/api/v1/health")
 def health_check(db: Session = Depends(get_db)):
     counts = {department.value: 0 for department in Department}
-    rows = db.execute(
-        select(Bed.department, func.count(Bed.bed_id)).group_by(Bed.department)
-    ).all()
+    try:
+        rows = db.execute(
+            select(Bed.department, func.count(Bed.bed_id)).group_by(Bed.department)
+        ).all()
+    except SQLAlchemyError:
+        logger.exception("Health check database query failed.")
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "unhealthy",
+                "service": "oujai-backend",
+                "database": "unavailable",
+            },
+        )
+
     for department, count in rows:
         counts[department] = count
     total_beds = sum(counts.values())

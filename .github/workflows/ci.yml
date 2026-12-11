@@ -1,11 +1,13 @@
 name: oujai-backend-ci
 
 on:
+  workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, phase-2.1-backend-hardening-agent]
   pull_request:
     branches: [main]
 
+# This workflow gates the Phase 2.1 backend hardening branch and main.
 permissions:
   contents: read
 
@@ -13,7 +15,9 @@ jobs:
   test:
     runs-on: ubuntu-latest
     env:
+      APP_ENV: test
       DATABASE_URL: sqlite+pysqlite:///./ci.db
+      MIGRATION_DATABASE_URL: sqlite+pysqlite:///./ci.db
       JWT_SECRET_KEY: ci-only-not-a-production-secret-0123456789abcdef
     steps:
       - uses: actions/checkout@v4
@@ -50,11 +54,14 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
+      APP_ENV: development
       POSTGRES_USER: oujai_owner
+      POSTGRES_DB: oujai_test
       APP_DB_USER: oujai_app
       APP_DB_PASSWORD: app-password-for-ci-only
       MIGRATION_DATABASE_URL: postgresql+psycopg://oujai_owner:owner-password-for-ci-only@localhost:5432/oujai_test
       DATABASE_URL: postgresql+psycopg://oujai_app:app-password-for-ci-only@localhost:5432/oujai_test
+      JWT_SECRET_KEY: ci-only-not-a-production-secret-0123456789abcdef
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -67,7 +74,7 @@ jobs:
       - name: Bootstrap restricted database role
         run: python -m app.db.bootstrap_roles
       - name: Apply migrations as database owner
-        run: DATABASE_URL="$MIGRATION_DATABASE_URL" alembic upgrade head
+        run: alembic upgrade head
       - name: Grant runtime permissions
         run: python -m app.db.grant_app_permissions
       - name: Seed beds using runtime credentials
@@ -88,6 +95,43 @@ jobs:
                   (os.environ["APP_DB_USER"],),
               ).fetchone() == (False,)
               assert app_db.execute("SELECT count(*) FROM beds").fetchone() == (30,)
+              assert app_db.execute(
+                  "SELECT has_column_privilege(current_user, 'public.beds', 'operational_state', 'UPDATE')"
+              ).fetchone()[0]
+              assert app_db.execute(
+                  "SELECT has_column_privilege(current_user, 'public.beds', 'active_episode_id', 'UPDATE')"
+              ).fetchone()[0]
+              assert app_db.execute(
+                  "SELECT has_column_privilege(current_user, 'public.beds', 'updated_at', 'UPDATE')"
+              ).fetchone()[0]
+              assert not app_db.execute(
+                  "SELECT has_column_privilege(current_user, 'public.beds', 'department', 'UPDATE')"
+              ).fetchone()[0]
+              assert not app_db.execute(
+                  "SELECT has_table_privilege(current_user, 'public.operational_alerts', 'UPDATE')"
+              ).fetchone()[0]
+              app_db.execute(
+                  "UPDATE beds SET operational_state = 'CLEANING', updated_at = now() WHERE bed_id = 'ER-01'"
+              )
+              try:
+                  app_db.execute("UPDATE beds SET department = 'ICU' WHERE bed_id = 'ER-01'")
+              except errors.InsufficientPrivilege:
+                  pass
+              else:
+                  raise AssertionError("Runtime role unexpectedly changed a bed's department.")
+              assert not app_db.execute(
+                  "SELECT has_table_privilege(current_user, 'public.alembic_version', 'SELECT')"
+              ).fetchone()[0]
+              for table in (
+                  "users", "beds", "synthetic_episodes", "bed_state_transitions",
+                  "patient_transfers", "telemetry_events", "operational_alerts",
+                  "bed_demand_forecasts",
+              ):
+                  assert not app_db.execute(
+                      "SELECT has_table_privilege(current_user, %s, 'DELETE')",
+                      (f"public.{table}",),
+                  ).fetchone()[0], f"Unexpected DELETE privilege on {table}"
+
               audit_id = app_db.execute(
                   """
                   INSERT INTO bed_state_transitions
@@ -120,5 +164,5 @@ jobs:
                   else:
                       raise AssertionError("Append-only trigger did not reject audit mutation.")
 
-          print("PASS: runtime role is non-superuser; audit rows are append-only.")
+          print("PASS: runtime role is non-superuser; Alembic is inaccessible; audit is append-only.")
           PY

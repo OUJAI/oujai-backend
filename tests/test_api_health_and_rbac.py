@@ -1,6 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -54,3 +55,56 @@ def test_health_endpoint_reports_database_backed_30_beds(client_with_database):
 def test_bed_inventory_requires_authentication(client_with_database):
     response = client_with_database.get("/api/v1/beds")
     assert response.status_code == 401
+
+
+def test_health_endpoint_returns_503_when_database_fails():
+    class BrokenDatabase:
+        def execute(self, statement):
+            raise SQLAlchemyError("database unavailable")
+
+    def override_get_db():
+        yield BrokenDatabase()
+
+    previous_overrides = app.dependency_overrides.copy()
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        with TestClient(app) as client:
+            response = client.get("/api/v1/health")
+    finally:
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(previous_overrides)
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "status": "unhealthy",
+        "service": "oujai-backend",
+        "database": "unavailable",
+    }
+
+
+def test_cors_allows_configured_frontend_origin():
+    with TestClient(app) as client:
+        response = client.options(
+            "/api/v1/health",
+            headers={
+                "Origin": "http://localhost:5173",
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+
+
+def test_cors_rejects_untrusted_origin():
+    with TestClient(app) as client:
+        response = client.options(
+            "/api/v1/health",
+            headers={
+                "Origin": "https://untrusted.example",
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+
+    assert response.status_code == 400
+    assert "access-control-allow-origin" not in response.headers

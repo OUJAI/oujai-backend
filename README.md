@@ -19,6 +19,20 @@ FastAPI modular monolith for the OUJAI Integrated Hospital Operations Digital Tw
 - PostgreSQL 16 via psycopg
 - Signed JWT bearer tokens
 
+## Configuration and credentials
+
+The backend separates runtime credentials from database-owner credentials:
+
+- `DATABASE_URL`: restricted runtime account used by FastAPI.
+- `MIGRATION_DATABASE_URL`: owner account used only by Alembic and database bootstrap scripts.
+- `APP_DB_USER` and `APP_DB_PASSWORD` (or `APP_DB_PASSWORD_FILE`): credentials for creating/updating the runtime role.
+- `POSTGRES_USER` and `POSTGRES_PASSWORD` (or `POSTGRES_PASSWORD_FILE`): owner/bootstrap credentials.
+- `JWT_SECRET_KEY` (or `JWT_SECRET_KEY_FILE`): at least 32 characters outside tests.
+- `CORS_ALLOWED_ORIGINS`: comma-separated exact frontend origins.
+- `DB_STATEMENT_TIMEOUT_MS`: PostgreSQL statement timeout; defaults to 5000 ms.
+
+A runtime `DATABASE_URL` is never accepted as a migration credential. Do not give the owner password or migration URL to the long-running API container. Prefer mounted secret files in deployments. The committed `.env.example` contains placeholders only; never commit a real `.env`.
+
 ## Local setup
 
 Create a virtual environment and install dependencies:
@@ -29,10 +43,12 @@ py -3.11 -m venv .venv
 Copy-Item .env.example .env
 ~~~
 
-Set DATABASE_URL and a unique JWT_SECRET_KEY of at least 32 characters in .env. Apply migrations and seed the 30-bed inventory:
+Configure separate owner and runtime roles in `.env`. The migration URL must authenticate as the database owner; the runtime URL must authenticate as the restricted application role. Do not use the owner account as the API runtime identity, even in development. Apply migrations with the migration account, then create the runtime role and grant its explicit privileges:
 
 ~~~powershell
 .\.venv\Scripts\alembic.exe upgrade head
+.\.venv\Scripts\python.exe -m app.db.bootstrap_roles
+.\.venv\Scripts\python.exe -m app.db.grant_app_permissions
 .\.venv\Scripts\python.exe -m app.db.seed
 .\.venv\Scripts\uvicorn.exe app.main:app --reload
 ~~~
@@ -77,16 +93,18 @@ The token contains the user subject and expiry. The backend reloads the user fro
 
 The role-to-permission mapping in app/core/security.py remains separate from department scope: department assignment does not grant an action that the user's role does not permit.
 
-## Data integrity
+## Data integrity and database privileges
 
 - Bed updates use PostgreSQL SELECT ... FOR UPDATE row locking.
 - Bed state and audit insertion are committed in one database transaction.
 - A PostgreSQL trigger rejects UPDATE and DELETE on bed_state_transitions.
+- The runtime role has explicit per-table SELECT/INSERT/UPDATE grants only where required; it has no DELETE or TRUNCATE grants and cannot access alembic_version.
+- Future migration-created tables receive no automatic runtime grants. Review and explicitly grant privileges for each new table.
 - The trigger is an application-level database safeguard; database owners/superusers remain privileged and must be tightly controlled.
 
 ## Docker
 
-The Dockerfile runs as a non-root user, applies Alembic migrations, seeds beds idempotently, and starts Uvicorn. The Compose stack is maintained in oujai-infrastructure.
+The backend image runs as numeric UID/GID 10001 and starts only Uvicorn. Database bootstrap and migrations must run as a separate one-shot initialization task with owner credentials; the long-running API process must receive only runtime DB and JWT secrets. The Compose stack is maintained in oujai-infrastructure.
 
 ## Tests
 
@@ -94,4 +112,4 @@ The Dockerfile runs as a non-root user, applies Alembic migrations, seeds beds i
 .\.venv\Scripts\python.exe -m pytest -v
 ~~~
 
-All fixtures use isolated synthetic SQLite databases. PostgreSQL-specific locking and append-only trigger behavior must also be verified in the Docker/PostgreSQL integration environment.
+All fixtures use isolated synthetic SQLite databases. PostgreSQL-specific locking, runtime-role grants, and append-only trigger behavior are verified in the PostgreSQL integration workflow.
