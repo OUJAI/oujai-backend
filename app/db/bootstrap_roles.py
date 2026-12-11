@@ -30,7 +30,7 @@ def main() -> None:
         statement = (
             sql.SQL(
                 "ALTER ROLE {} WITH LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB "
-                "NOCREATEROLE NOREPLICATION"
+                "NOCREATEROLE NOREPLICATION NOBYPASSRLS"
             )
             if exists
             else sql.SQL(
