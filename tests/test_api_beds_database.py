@@ -35,7 +35,14 @@ def database_client():
     )
 
     global TEST_ACTOR
-    TEST_ACTOR = User(id=uuid4(), username="test-nurse", password_hash="test-hash", role="NURSE", is_active=True)
+    TEST_ACTOR = User(
+        id=uuid4(),
+        username="test-nurse",
+        password_hash="test-hash",
+        role="NURSE",
+        assigned_department="ER",
+        is_active=True,
+    )
     with TestingSessionLocal() as db:
         db.add(TEST_ACTOR)
         seed_beds(db)
@@ -59,7 +66,7 @@ def database_client():
         engine.dispose()
 
 
-def test_get_beds_reads_all_30_beds_from_database(database_client):
+def test_get_beds_returns_only_the_assigned_department(database_client):
     client, _ = database_client
 
     response = client.get("/api/v1/beds")
@@ -67,18 +74,10 @@ def test_get_beds_reads_all_30_beds_from_database(database_client):
     assert response.status_code == 200
 
     beds = response.json()
-    assert len(beds) == 30
-
-    departments = {}
-    for bed in beds:
-        departments[bed["department"]] = (
-            departments.get(bed["department"], 0) + 1
-        )
-
-    assert departments == {"ER": 10, "ICU": 8, "GW": 12}
+    assert len(beds) == 10
+    assert {bed["department"] for bed in beds} == {"ER"}
 
     bed = next(item for item in beds if item["bed_id"] == "ER-01")
-
     assert bed["operational_state"] == "AVAILABLE"
     assert bed["sensor_state"] == "EMPTY_SIGNAL"
     assert bed["pos_x"] == 2.0
@@ -103,7 +102,6 @@ def test_get_beds_reflects_persisted_database_changes(database_client):
     )
 
     assert bed["operational_state"] == "CLEANING"
-
 
 
 def test_patch_bed_state_persists_database_change_and_audit_record(database_client):
@@ -156,6 +154,63 @@ def test_patch_bed_state_rejects_unauthorized_roles(database_client):
         ).count()
 
         assert transitions == 0
+
+
+def test_department_user_cannot_read_or_change_another_department(database_client):
+    client, session_factory = database_client
+
+    beds_response = client.get("/api/v1/beds")
+    assert beds_response.status_code == 200
+    assert {bed["department"] for bed in beds_response.json()} == {"ER"}
+
+    response = client.patch(
+        "/api/v1/beds/ICU-01/state",
+        json={"target_state": "CLEANING"},
+    )
+    assert response.status_code == 404
+
+    with session_factory() as db:
+        bed = db.get(Bed, "ICU-01")
+        assert bed.operational_state == "AVAILABLE"
+        assert db.query(BedStateTransition).filter_by(bed_id="ICU-01").count() == 0
+
+
+def test_non_admin_without_valid_department_is_denied(database_client):
+    client, _ = database_client
+    TEST_ACTOR.assigned_department = None
+
+    assert client.get("/api/v1/beds").status_code == 403
+    assert client.patch(
+        "/api/v1/beds/ER-01/state",
+        json={"target_state": "CLEANING"},
+    ).status_code == 403
+
+    TEST_ACTOR.assigned_department = "INVALID"
+    assert client.get("/api/v1/beds").status_code == 403
+
+
+def test_admin_has_hospital_wide_bed_access(database_client):
+    client, session_factory = database_client
+    TEST_ACTOR.role = "ADMIN"
+    TEST_ACTOR.assigned_department = None
+
+    response = client.get("/api/v1/beds")
+    assert response.status_code == 200
+    assert len(response.json()) == 30
+    assert {bed["department"] for bed in response.json()} == {"ER", "ICU", "GW"}
+
+    update = client.patch(
+        "/api/v1/beds/ICU-01/state",
+        json={"target_state": "CLEANING"},
+    )
+    assert update.status_code == 200
+    assert update.json()["operational_state"] == "CLEANING"
+
+    with session_factory() as db:
+        bed = db.get(Bed, "ICU-01")
+        assert bed.operational_state == "CLEANING"
+        transition = db.query(BedStateTransition).filter_by(bed_id="ICU-01").one()
+        assert transition.actor_user_id == TEST_ACTOR.id
 
 
 def test_patch_bed_state_returns_404_for_unknown_bed(database_client):
@@ -270,7 +325,6 @@ def test_transition_preserves_previous_episode_in_audit_history(database_client)
         assert transitions[1].from_state == "OCCUPIED"
         assert transitions[1].to_state == "CLEANING"
         assert transitions[1].episode_id == "EPI-AUDIT-001"
-
 
 
 def test_legacy_telemetry_endpoint_is_disabled(database_client):
