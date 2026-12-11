@@ -11,6 +11,8 @@ from app.core.config import settings
 from app.core.security import (
     create_access_token,
     get_accessible_department,
+    get_current_user,
+    has_permission,
     require_permission,
     verify_password,
 )
@@ -89,6 +91,36 @@ def issue_access_token(request: LoginRequest, db: Session = Depends(get_db)):
         "token_type": "bearer",
         "expires_in": expires_in,
         "role": UserRole[user.role].value,
+    }
+
+
+@app.get("/api/v1/auth/me")
+def read_current_user(actor: User = Depends(get_current_user)):
+    """Return the authenticated user's server-derived profile and permissions."""
+    try:
+        role = UserRole[actor.role]
+    except KeyError as exc:
+        raise HTTPException(status_code=403, detail="User role is not recognized.") from exc
+
+    department_scope = get_accessible_department(actor)
+    return {
+        "user_id": str(actor.id),
+        "username": actor.username,
+        "role": role.name,
+        "role_label": role.value,
+        "assigned_department": department_scope,
+        "permissions": sorted(
+            permission
+            for permission in (
+                "beds:read",
+                "beds:write",
+                "episodes:write",
+                "alerts:ack",
+                "users:manage",
+                "forecasts:read",
+            )
+            if has_permission(role, permission)
+        ),
     }
 
 
