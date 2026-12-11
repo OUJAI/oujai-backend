@@ -1,6 +1,5 @@
 import hashlib
 import hmac
-import os
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Callable
@@ -11,6 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.db.session import get_db
 from app.models.db_models import User
 from app.models.domain import UserRole
@@ -26,9 +26,10 @@ ROLE_PERMISSIONS: dict[UserRole, set[str]] = {
 
 VALID_DEPARTMENTS = frozenset({"ER", "ICU", "GW"})
 
-JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "")
-JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
-ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
+# Keep these module-level names stable for tests and operational diagnostics.
+JWT_SECRET_KEY = settings.jwt_secret_key or ""
+JWT_ALGORITHM = settings.jwt_algorithm
+ACCESS_TOKEN_EXPIRE_MINUTES = settings.access_token_expire_minutes
 _PASSWORD_ITERATIONS = 310_000
 _bearer = HTTPBearer(auto_error=False)
 
@@ -85,12 +86,17 @@ def verify_password(password: str, encoded: str) -> bool:
 def create_access_token(user_id: UUID | str) -> tuple[str, int]:
     if not JWT_SECRET_KEY or len(JWT_SECRET_KEY) < 32:
         raise RuntimeError("JWT_SECRET_KEY must be configured with at least 32 characters.")
+    if JWT_ALGORITHM != "HS256":
+        raise RuntimeError("Only HS256 is supported for JWT signing.")
+    if ACCESS_TOKEN_EXPIRE_MINUTES <= 0:
+        raise RuntimeError("ACCESS_TOKEN_EXPIRE_MINUTES must be positive.")
+
     expires_in = ACCESS_TOKEN_EXPIRE_MINUTES * 60
     expires_at = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
     token = jwt.encode(
         {"sub": str(user_id), "exp": expires_at},
         JWT_SECRET_KEY,
-        algorithm=JWT_ALGORITHM,
+        algorithm="HS256",
     )
     return token, expires_in
 
@@ -106,14 +112,14 @@ def get_current_user(
     )
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise unauthorized
-    if not JWT_SECRET_KEY or len(JWT_SECRET_KEY) < 32:
+    if not JWT_SECRET_KEY or len(JWT_SECRET_KEY) < 32 or JWT_ALGORITHM != "HS256":
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Authentication is not configured.",
         )
     try:
         payload = jwt.decode(
-            credentials.credentials, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM]
+            credentials.credentials, JWT_SECRET_KEY, algorithms=["HS256"]
         )
         subject = payload.get("sub")
         user_id = UUID(subject)
