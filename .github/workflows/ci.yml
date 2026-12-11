@@ -110,6 +110,15 @@ jobs:
               assert not app_db.execute(
                   "SELECT has_table_privilege(current_user, 'public.operational_alerts', 'UPDATE')"
               ).fetchone()[0]
+              app_db.execute(
+                  "UPDATE beds SET operational_state = 'CLEANING', updated_at = now() WHERE bed_id = 'ER-01'"
+              )
+              try:
+                  app_db.execute("UPDATE beds SET department = 'ICU' WHERE bed_id = 'ER-01'")
+              except errors.InsufficientPrivilege:
+                  pass
+              else:
+                  raise AssertionError("Runtime role unexpectedly changed a bed's department.")
               assert not app_db.execute(
                   "SELECT has_table_privilege(current_user, 'public.alembic_version', 'SELECT')"
               ).fetchone()[0]
