@@ -94,6 +94,18 @@ jobs:
                   (os.environ["APP_DB_USER"],),
               ).fetchone() == (False,)
               assert app_db.execute("SELECT count(*) FROM beds").fetchone() == (30,)
+              assert app_db.execute(
+                  "SELECT has_column_privilege(current_user, 'public.beds', 'operational_state', 'UPDATE')"
+              ).fetchone()[0]
+              assert app_db.execute(
+                  "SELECT has_column_privilege(current_user, 'public.beds', 'active_episode_id', 'UPDATE')"
+              ).fetchone()[0]
+              assert not app_db.execute(
+                  "SELECT has_column_privilege(current_user, 'public.beds', 'department', 'UPDATE')"
+              ).fetchone()[0]
+              assert not app_db.execute(
+                  "SELECT has_table_privilege(current_user, 'public.operational_alerts', 'UPDATE')"
+              ).fetchone()[0]
               assert not app_db.execute(
                   "SELECT has_table_privilege(current_user, 'public.alembic_version', 'SELECT')"
               ).fetchone()[0]
