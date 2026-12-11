@@ -126,3 +126,65 @@ def test_authenticated_user_cannot_change_bed_in_another_department(auth_client)
         json={"target_state": "CLEANING"},
     )
     assert response.status_code == 404
+
+
+
+def test_current_user_profile_returns_server_derived_role_department_and_permissions(auth_client):
+    login = auth_client.post(
+        "/api/v1/auth/token",
+        json={"username": "nurse.test", "password": "test-password-123"},
+    )
+    token = login.json()["access_token"]
+
+    response = auth_client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 200
+    profile = response.json()
+    assert profile["username"] == "nurse.test"
+    assert profile["role"] == "NURSE"
+    assert profile["role_label"] == "Nurse"
+    assert profile["assigned_department"] == "ER"
+    assert profile["permissions"] == [
+        "alerts:ack",
+        "beds:read",
+        "beds:write",
+        "forecasts:read",
+    ]
+    assert "password_hash" not in profile
+    assert "access_token" not in profile
+
+
+def test_current_user_profile_requires_authentication(auth_client):
+    response = auth_client.get("/api/v1/auth/me")
+    assert response.status_code == 401
+
+
+def test_current_user_profile_fails_closed_for_invalid_department(auth_client):
+    from sqlalchemy import select
+    from app.db.session import get_db
+
+    override = app.dependency_overrides[get_db]
+    db_generator = override()
+    db = next(db_generator)
+    user = db.scalar(select(User).where(User.username == "nurse.test"))
+    user.assigned_department = "BAD"
+    db.commit()
+    try:
+        login = auth_client.post(
+            "/api/v1/auth/token",
+            json={"username": "nurse.test", "password": "test-password-123"},
+        )
+        token = login.json()["access_token"]
+        response = auth_client.get(
+            "/api/v1/auth/me",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert response.status_code == 403
+    finally:
+        try:
+            next(db_generator)
+        except StopIteration:
+            pass
