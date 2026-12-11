@@ -100,6 +100,9 @@ jobs:
               assert app_db.execute(
                   "SELECT has_column_privilege(current_user, 'public.beds', 'active_episode_id', 'UPDATE')"
               ).fetchone()[0]
+              assert app_db.execute(
+                  "SELECT has_column_privilege(current_user, 'public.beds', 'updated_at', 'UPDATE')"
+              ).fetchone()[0]
               assert not app_db.execute(
                   "SELECT has_column_privilege(current_user, 'public.beds', 'department', 'UPDATE')"
               ).fetchone()[0]
