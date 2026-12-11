@@ -8,12 +8,12 @@ from app.core.config import resolve_database_url
 
 TABLE_PRIVILEGES = {
     "users": ("SELECT", "INSERT"),
-    "beds": ("SELECT", "INSERT", "UPDATE"),
+    "beds": ("SELECT", "INSERT"),
     "synthetic_episodes": ("SELECT",),
     "bed_state_transitions": ("SELECT", "INSERT"),
     "patient_transfers": ("SELECT",),
     "telemetry_events": ("SELECT",),
-    "operational_alerts": ("SELECT", "UPDATE"),
+    "operational_alerts": ("SELECT",),
     "bed_demand_forecasts": ("SELECT",),
 }
 
@@ -69,6 +69,14 @@ def main() -> None:
         connection.execute(
             sql.SQL(
                 "GRANT USAGE, SELECT ON SEQUENCE public.bed_state_transitions_id_seq TO {}"
+            ).format(app_role)
+        )
+
+        # The API may change only the two state fields; all other bed columns stay immutable.
+        connection.execute(
+            sql.SQL(
+                "GRANT UPDATE (operational_state, active_episode_id) "
+                "ON TABLE public.beds TO {}"
             ).format(app_role)
         )
 
