@@ -75,7 +75,7 @@ def main() -> None:
         # The API may change only the two state fields; all other bed columns stay immutable.
         connection.execute(
             sql.SQL(
-                "GRANT UPDATE (operational_state, active_episode_id) "
+                "GRANT UPDATE (operational_state, active_episode_id, updated_at) "
                 "ON TABLE public.beds TO {}"
             ).format(app_role)
         )
