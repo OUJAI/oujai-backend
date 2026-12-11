@@ -1,4 +1,5 @@
 import pytest
+from sqlalchemy.engine import make_url
 
 from app.core.config import (
     ConfigurationError,
@@ -111,7 +112,7 @@ def test_sqlite_is_rejected_outside_test_environment():
 def test_non_hs256_jwt_algorithm_is_rejected():
     settings = Settings(
         app_env="development",
-        database_url=resolve_database_url("runtime"),
+        database_url=make_url("postgresql+psycopg://app:secret@localhost:5432/oujai_db"),
         jwt_secret_key="a-development-secret-that-is-at-least-32-characters",
         jwt_algorithm="HS512",
         access_token_expire_minutes=30,
