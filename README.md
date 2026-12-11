@@ -43,7 +43,7 @@ py -3.11 -m venv .venv
 Copy-Item .env.example .env
 ~~~
 
-Configure the runtime and migration URLs separately in `.env`. For a local single-user development database, both URLs may point to the same local owner account, but production must use separate roles. Apply migrations with the migration account, then create the runtime role and grant its explicit privileges:
+Configure separate owner and runtime roles in `.env`. The migration URL must authenticate as the database owner; the runtime URL must authenticate as the restricted application role. Do not use the owner account as the API runtime identity, even in development. Apply migrations with the migration account, then create the runtime role and grant its explicit privileges:
 
 ~~~powershell
 .\.venv\Scripts\alembic.exe upgrade head
