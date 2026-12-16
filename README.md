@@ -151,3 +151,8 @@ The backend image runs as numeric UID/GID 10001 and starts only Uvicorn. Databas
 ~~~
 
 All fixtures use isolated synthetic SQLite databases. PostgreSQL-specific locking, runtime-role grants, and append-only trigger behavior are verified in the PostgreSQL integration workflow.
+
+
+## Approved bed lifecycle (MVP-1)
+
+The owner-approved six-state transition policy, dependent Visit/Reservation/Assignment rules, controlled API contract, and runtime grant boundaries are documented in [docs/APPROVED_BED_LIFECYCLE_POLICY.md](docs/APPROVED_BED_LIFECYCLE_POLICY.md). The lifecycle endpoint is POST /api/v1/approved/beds/{bed_id}/transition; clients must not use the legacy generic bed-state PATCH for the approved schema.
