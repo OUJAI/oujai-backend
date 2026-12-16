@@ -37,7 +37,7 @@ class RoomRecord(Base):
 class BedRecordModel(Base):
     __tablename__ = "bed"
     __table_args__ = (
-        CheckConstraint("status IN ('Available','Reserved','Occupied','Unavailable')", name="ck_bed_status"),
+        CheckConstraint("status IN ('Available','Reserved','Occupied','Unavailable','CLEANING','MAINTENANCE')", name="ck_bed_status"),
         UniqueConstraint("room_id", "bed_number"),
         Index("idx_bed_room_status", "room_id", "status"),
     )
@@ -118,7 +118,7 @@ class PatientTransferRecord(Base):
 class BedStatusHistoryRecord(Base):
     __tablename__ = "bed_status_history"
     __table_args__ = (
-        CheckConstraint("new_status IN ('Available','Reserved','Occupied','Unavailable')", name="ck_bed_history_status"),
+        CheckConstraint("new_status IN ('Available','Reserved','Occupied','Unavailable','CLEANING','MAINTENANCE')", name="ck_bed_history_status"),
         Index("idx_bed_history_bed_changed", "bed_id", "changed_at"),
     )
     history_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
