@@ -1,7 +1,8 @@
-"""Canonical application contract for the approved 13-table IHODT schema.
+"Canonical application contract for the approved 13-table IHODT schema.
 
 This module is deliberately independent from legacy ORM models. The approved
-physical schema uses integer identity keys and title-cased status literals.
+physical schema uses integer identity keys and title-cased status literals,
+with CLEANING and MAINTENANCE retained as legacy-compatible operational states.
 API DTOs and authorization policy must adapt to this contract; they must not
 mutate the physical schema to fit legacy application models.
 """
@@ -13,6 +14,8 @@ class BedStatus(StrEnum):
     RESERVED = "Reserved"
     OCCUPIED = "Occupied"
     UNAVAILABLE = "Unavailable"
+    CLEANING = "CLEANING"
+    MAINTENANCE = "MAINTENANCE"
 
 
 class VisitStatus(StrEnum):
