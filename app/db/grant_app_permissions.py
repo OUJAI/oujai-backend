@@ -79,6 +79,10 @@ def main() -> None:
 
         # Approved lifecycle: column-scoped writes only; no unrestricted table DML.
         column_grants = (
+            # SQLAlchemy uses INSERT ... RETURNING for generated primary keys.
+            # Grant SELECT on only those identity columns, never the audit rows.
+            ("bed_status_history", "SELECT", ("history_id",)),
+            ("audit_log", "SELECT", ("log_id",)),
             ("bed", "UPDATE", ("status",)),
             ("bed_reservation", "INSERT", ("visit_id", "bed_id", "reserved_at", "status")),
             ("bed_reservation", "UPDATE", ("status",)),
