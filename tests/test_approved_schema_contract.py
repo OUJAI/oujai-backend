@@ -12,8 +12,15 @@ from app.contracts.approved_schema import (
 
 def test_approved_bed_statuses_match_physical_schema_exactly():
     assert {status.value for status in BedStatus} == {
-        "Available", "Reserved", "Occupied", "Unavailable"
+        "Available", "Reserved", "Occupied", "Unavailable", "CLEANING", "MAINTENANCE"
     }
+
+
+def test_cleaning_and_maintenance_are_operational_non_available_states():
+    assert BedStatus.CLEANING.value == "CLEANING"
+    assert BedStatus.MAINTENANCE.value == "MAINTENANCE"
+    assert BedStatus.CLEANING != BedStatus.AVAILABLE
+    assert BedStatus.MAINTENANCE != BedStatus.AVAILABLE
 
 
 def test_canonical_inventory_is_exactly_thirty_beds():
