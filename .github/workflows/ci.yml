@@ -3,7 +3,7 @@ name: oujai-backend-ci
 on:
   workflow_dispatch:
   push:
-    branches: [main, phase-2.1-backend-hardening-agent]
+    branches: [main, phase-2.1-backend-hardening-agent, feat/approved-db13-production-alignment]
   pull_request:
     branches: [main]
 
