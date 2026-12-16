@@ -155,7 +155,7 @@ jobs:
               ).fetchone()[0]
               for table, columns in (
                   ("bed_reservation", ("visit_id", "bed_id", "reserved_at", "status")),
-                  ("bed_assignment", ("visit_id", "bed_id", "start_time")),
+                  ("bed_assignment", ("visit_id", "bed_id", "start_time", "end_time")),
                   ("bed_status_history", ("bed_id", "old_status", "new_status", "changed_at")),
                   ("audit_log", ("user_id", "action", "entity_type", "entity_id", "created_at")),
               ):
