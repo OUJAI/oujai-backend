@@ -1,6 +1,6 @@
 """Approved-schema authentication, inventory, and controlled lifecycle API."""
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.contracts.api_v1 import ApprovedBedResponse, ApprovedBedStatusUpdateRequest
@@ -19,6 +19,28 @@ from app.schemas.approved_auth import ApprovedLoginRequest
 from app.services.approved_bed_lifecycle import transition_approved_bed
 
 router = APIRouter(prefix="/api/v1/approved", tags=["approved-schema-v1"])
+
+
+@router.get("/health")
+def approved_health(db: Session = Depends(get_db)):
+    """Database-backed health and inventory counts for the approved schema."""
+    rows = db.execute(
+        select(DepartmentRecord.code, func.count(BedRecordModel.bed_id))
+        .select_from(DepartmentRecord)
+        .outerjoin(RoomRecord, RoomRecord.department_id == DepartmentRecord.department_id)
+        .outerjoin(BedRecordModel, BedRecordModel.room_id == RoomRecord.room_id)
+        .where(DepartmentRecord.code.in_(("ER", "ICU", "GW")))
+        .group_by(DepartmentRecord.code)
+    ).all()
+    counts = {code: 0 for code in ("ER", "ICU", "GW")}
+    counts.update({code: int(count) for code, count in rows})
+    return {
+        "status": "healthy",
+        "service": "oujai-backend-approved",
+        "database": "connected",
+        "total_beds": sum(counts.values()),
+        "departments": counts,
+    }
 
 
 @router.post("/auth/token")
