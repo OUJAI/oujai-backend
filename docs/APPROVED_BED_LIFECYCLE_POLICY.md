@@ -77,7 +77,7 @@ The route requires beds:write, uses the authenticated role's department scope, a
 The runtime role receives only the reads required for validation and column-scoped writes:
 - bed.status update only.
 - bed_reservation insert of lifecycle columns and status update only.
-- bed_assignment insert of assignment columns and end_time update only.
+- bed_assignment insert of assignment columns (including nullable end_time) and end_time update only.
 - visit.status and visit.discharge_time update only.
 - bed_status_history append-only insert.
 - audit_log append-only insert.
