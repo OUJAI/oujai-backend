@@ -50,6 +50,17 @@ def expect_check_violation(connection, statement: str, params: tuple) -> None:
     raise AssertionError("An unsupported bed status was accepted by PostgreSQL.")
 
 
+def expect_append_only_rejection(connection, statement: str, params: tuple) -> None:
+    try:
+        with connection.transaction():
+            connection.execute(statement, params)
+    except psycopg.Error as exc:
+        if exc.sqlstate == "55000":
+            return
+        raise
+    raise AssertionError("An approved audit/history record was mutated.")
+
+
 def main() -> None:
     with psycopg.connect(database_dsn()) as connection:
         with connection.transaction():
@@ -83,6 +94,7 @@ def main() -> None:
                 (department_id,),
             ).fetchone()[0]
 
+            latest_history_id = None
             for index, status in enumerate(STATUSES, start=1):
                 bed_id = connection.execute(
                     """
@@ -92,13 +104,14 @@ def main() -> None:
                     """,
                     (room_id, f"CI-{index}", status),
                 ).fetchone()[0]
-                connection.execute(
+                latest_history_id = connection.execute(
                     """
                     INSERT INTO bed_status_history (bed_id, old_status, new_status)
                     VALUES (%s, NULL, %s)
+                    RETURNING history_id
                     """,
                     (bed_id, status),
-                )
+                ).fetchone()[0]
 
             expect_check_violation(
                 connection,
@@ -121,10 +134,38 @@ def main() -> None:
                 (first_bed_id,),
             )
 
+            audit_log_id = connection.execute(
+                """
+                INSERT INTO audit_log (user_id, action, entity_type, entity_id)
+                VALUES (NULL, 'CI_VERIFY', 'schema', NULL)
+                RETURNING log_id
+                """
+            ).fetchone()[0]
+            expect_append_only_rejection(
+                connection,
+                "UPDATE bed_status_history SET new_status = 'Available' WHERE history_id = %s",
+                (latest_history_id,),
+            )
+            expect_append_only_rejection(
+                connection,
+                "DELETE FROM bed_status_history WHERE history_id = %s",
+                (latest_history_id,),
+            )
+            expect_append_only_rejection(
+                connection,
+                "UPDATE audit_log SET action = 'MUTATED' WHERE log_id = %s",
+                (audit_log_id,),
+            )
+            expect_append_only_rejection(
+                connection,
+                "DELETE FROM audit_log WHERE log_id = %s",
+                (audit_log_id,),
+            )
+
             print(
                 "PASS: all 13 approved tables exist; both PostgreSQL bed-state "
                 "constraints accept exactly the six approved states and reject "
-                "an unsupported value."
+                "an unsupported value; append-only triggers reject UPDATE and DELETE."
             )
             # The surrounding transaction rolls back all verification rows.
 
