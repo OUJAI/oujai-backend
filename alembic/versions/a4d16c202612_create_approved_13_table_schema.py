@@ -188,6 +188,34 @@ def upgrade() -> None:
     op.create_index("idx_audit_log_user_created", "audit_log", ["user_id", "created_at"])
     op.create_index("idx_alert_user_status", "alert", ["user_id", "status"])
 
+    # Operational hardening: immutable history and audit records. This does not
+    # alter the approved table/column design; it protects the append-only intent.
+    op.execute(
+        """
+        CREATE OR REPLACE FUNCTION prevent_approved_audit_mutation()
+        RETURNS trigger AS $
+        BEGIN
+            RAISE EXCEPTION 'Approved audit/history records are append-only.'
+                USING ERRCODE = '55000';
+        END;
+        $ LANGUAGE plpgsql
+        """
+    )
+    op.execute(
+        """
+        CREATE TRIGGER trg_bed_status_history_append_only
+        BEFORE UPDATE OR DELETE ON bed_status_history
+        FOR EACH ROW EXECUTE FUNCTION prevent_approved_audit_mutation()
+        """
+    )
+    op.execute(
+        """
+        CREATE TRIGGER trg_audit_log_append_only
+        BEFORE UPDATE OR DELETE ON audit_log
+        FOR EACH ROW EXECUTE FUNCTION prevent_approved_audit_mutation()
+        """
+    )
+
 
 def downgrade() -> None:
     raise RuntimeError(
