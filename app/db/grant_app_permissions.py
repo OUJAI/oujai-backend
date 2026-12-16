@@ -7,6 +7,13 @@ from app.core.config import resolve_database_url
 
 
 TABLE_PRIVILEGES = {
+    # Approved schema: authentication and inventory are read-only until
+    # lifecycle write services are implemented and separately granted.
+    "department": ("SELECT",),
+    "room": ("SELECT",),
+    "bed": ("SELECT",),
+    "role": ("SELECT",),
+    "app_user": ("SELECT",),
     "users": ("SELECT", "INSERT"),
     "beds": ("SELECT", "INSERT"),
     "synthetic_episodes": ("SELECT",),
