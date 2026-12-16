@@ -7,7 +7,6 @@ on:
   pull_request:
     branches: [main]
 
-# This workflow gates the Phase 2.1 backend hardening branch and main.
 permissions:
   contents: read
 
@@ -92,7 +91,7 @@ jobs:
           PY
       - name: Grant runtime permissions
         run: python -m app.db.grant_app_permissions
-      - name: Seed beds using runtime credentials
+      - name: Seed legacy beds using runtime credentials
         run: python -m app.db.seed
       - name: Verify least privilege and append-only audit
         run: |
@@ -110,15 +109,11 @@ jobs:
                   (os.environ["APP_DB_USER"],),
               ).fetchone() == (False,)
               assert app_db.execute("SELECT count(*) FROM beds").fetchone() == (30,)
-              assert app_db.execute(
-                  "SELECT has_column_privilege(current_user, 'public.beds', 'operational_state', 'UPDATE')"
-              ).fetchone()[0]
-              assert app_db.execute(
-                  "SELECT has_column_privilege(current_user, 'public.beds', 'active_episode_id', 'UPDATE')"
-              ).fetchone()[0]
-              assert app_db.execute(
-                  "SELECT has_column_privilege(current_user, 'public.beds', 'updated_at', 'UPDATE')"
-              ).fetchone()[0]
+              for column in ("operational_state", "active_episode_id", "updated_at"):
+                  assert app_db.execute(
+                      "SELECT has_column_privilege(current_user, 'public.beds', %s, 'UPDATE')",
+                      (column,),
+                  ).fetchone()[0]
               assert not app_db.execute(
                   "SELECT has_column_privilege(current_user, 'public.beds', 'department', 'UPDATE')"
               ).fetchone()[0]
@@ -126,23 +121,54 @@ jobs:
                   "SELECT has_table_privilege(current_user, 'public.operational_alerts', 'UPDATE')"
               ).fetchone()[0]
 
-              # Approved-schema runtime grants are read-only at this checkpoint.
-              for table in ("department", "room", "bed", "role", "app_user"):
+              for table in ("department", "room", "bed", "role", "app_user",
+                            "visit", "bed_reservation", "bed_assignment", "patient_transfer"):
                   assert app_db.execute(
                       "SELECT has_table_privilege(current_user, %s, 'SELECT')",
                       (f"public.{table}",),
                   ).fetchone()[0], f"Missing approved-schema SELECT on {table}"
-              for table in ("bed_status_history", "audit_log", "bed_assignment", "bed_reservation", "patient_transfer", "visit", "patient", "alert"):
+
+              for table in ("bed_status_history", "audit_log", "patient", "alert"):
                   assert not app_db.execute(
                       "SELECT has_table_privilege(current_user, %s, 'SELECT')",
                       (f"public.{table}",),
                   ).fetchone()[0], f"Unexpected approved-schema SELECT on {table}"
+
+              # Writes are granted only to the columns used by the lifecycle service.
               assert not app_db.execute(
                   "SELECT has_table_privilege(current_user, 'public.bed', 'UPDATE')"
               ).fetchone()[0]
-              assert not app_db.execute(
-                  "SELECT has_table_privilege(current_user, 'public.audit_log', 'INSERT')"
+              assert app_db.execute(
+                  "SELECT has_column_privilege(current_user, 'public.bed', 'status', 'UPDATE')"
               ).fetchone()[0]
+              for table, columns in (
+                  ("bed_reservation", ("visit_id", "bed_id", "reserved_at", "status")),
+                  ("bed_assignment", ("visit_id", "bed_id", "start_time")),
+                  ("bed_status_history", ("bed_id", "old_status", "new_status", "changed_at")),
+                  ("audit_log", ("user_id", "action", "entity_type", "entity_id", "created_at")),
+              ):
+                  for column in columns:
+                      assert app_db.execute(
+                          "SELECT has_column_privilege(current_user, %s, %s, 'INSERT')",
+                          (f"public.{table}", column),
+                      ).fetchone()[0], f"Missing scoped INSERT on {table}.{column}"
+                  assert not app_db.execute(
+                      "SELECT has_table_privilege(current_user, %s, 'INSERT')",
+                      (f"public.{table}",),
+                  ).fetchone()[0], f"Unexpected table-wide INSERT on {table}"
+              assert app_db.execute(
+                  "SELECT has_column_privilege(current_user, 'public.visit', 'status', 'UPDATE')"
+              ).fetchone()[0]
+              assert app_db.execute(
+                  "SELECT has_column_privilege(current_user, 'public.visit', 'discharge_time', 'UPDATE')"
+              ).fetchone()[0]
+              assert app_db.execute(
+                  "SELECT has_column_privilege(current_user, 'public.bed_assignment', 'end_time', 'UPDATE')"
+              ).fetchone()[0]
+              assert app_db.execute(
+                  "SELECT has_column_privilege(current_user, 'public.bed_reservation', 'status', 'UPDATE')"
+              ).fetchone()[0]
+
               app_db.execute(
                   "UPDATE beds SET operational_state = 'CLEANING', updated_at = now() WHERE bed_id = 'ER-01'"
               )
@@ -151,7 +177,30 @@ jobs:
               except errors.InsufficientPrivilege:
                   pass
               else:
-                  raise AssertionError("Runtime role unexpectedly changed a bed's department.")
+                  raise AssertionError("Runtime role unexpectedly changed a legacy bed's department.")
+
+              # Runtime role can append but cannot read or mutate approved audit records.
+              app_db.execute(
+                  "INSERT INTO bed_status_history (bed_id, old_status, new_status) "
+                  "VALUES (1, 'Available', 'MAINTENANCE')"
+              )
+              app_db.execute(
+                  "INSERT INTO audit_log (action, entity_type, entity_id) "
+                  "VALUES ('CI_APPEND_ONLY_TEST', 'bed', 1)"
+              )
+              for statement in (
+                  "UPDATE bed_status_history SET new_status = 'Available' WHERE bed_id = 1",
+                  "DELETE FROM bed_status_history WHERE bed_id = 1",
+                  "UPDATE audit_log SET action = 'MUTATED' WHERE entity_type = 'bed'",
+                  "DELETE FROM audit_log WHERE entity_type = 'bed'",
+              ):
+                  try:
+                      app_db.execute(statement)
+                  except errors.InsufficientPrivilege:
+                      pass
+                  else:
+                      raise AssertionError("Runtime role unexpectedly mutated append-only records.")
+
               assert not app_db.execute(
                   "SELECT has_table_privilege(current_user, 'public.alembic_version', 'SELECT')"
               ).fetchone()[0]
@@ -165,7 +214,7 @@ jobs:
                       (f"public.{table}",),
                   ).fetchone()[0], f"Unexpected DELETE privilege on {table}"
 
-              audit_id = app_db.execute(
+              legacy_audit_id = app_db.execute(
                   """
                   INSERT INTO bed_state_transitions
                       (bed_id, from_state, to_state, trigger_source)
@@ -173,17 +222,16 @@ jobs:
                   RETURNING id
                   """
               ).fetchone()[0]
-
               for statement in (
                   "UPDATE bed_state_transitions SET to_state = 'OCCUPIED' WHERE id = %s",
                   "DELETE FROM bed_state_transitions WHERE id = %s",
               ):
                   try:
-                      app_db.execute(statement, (audit_id,))
+                      app_db.execute(statement, (legacy_audit_id,))
                   except errors.InsufficientPrivilege:
                       pass
                   else:
-                      raise AssertionError("Runtime role unexpectedly mutated audit history.")
+                      raise AssertionError("Runtime role unexpectedly mutated legacy audit history.")
 
           with psycopg.connect(dsn("MIGRATION_DATABASE_URL"), autocommit=True) as owner_db:
               for statement in (
@@ -191,11 +239,11 @@ jobs:
                   "DELETE FROM bed_state_transitions WHERE id = %s",
               ):
                   try:
-                      owner_db.execute(statement, (audit_id,))
+                      owner_db.execute(statement, (legacy_audit_id,))
                   except errors.RaiseException:
                       pass
                   else:
-                      raise AssertionError("Append-only trigger did not reject audit mutation.")
+                      raise AssertionError("Legacy append-only trigger did not reject audit mutation.")
 
-          print("PASS: runtime role is non-superuser; Alembic is inaccessible; audit is append-only.")
+          print("PASS: legacy and approved runtime grants are least-privilege; approved audit is append-only.")
           PY
