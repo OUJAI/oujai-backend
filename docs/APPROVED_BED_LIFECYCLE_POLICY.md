@@ -82,7 +82,7 @@ The runtime role receives only the reads required for validation and column-scop
 - bed_status_history append-only insert.
 - audit_log append-only insert.
 
-The runtime role has no table-wide UPDATE/INSERT on these approved tables, and no SELECT/UPDATE/DELETE access to the append-only history/audit tables. PostgreSQL triggers also reject owner-level UPDATE/DELETE on those records.
+The runtime role has no table-wide UPDATE/INSERT on these approved tables. It receives SELECT only on the generated identity columns (history_id and log_id) so SQLAlchemy can use INSERT ... RETURNING; it cannot read history/audit row contents or UPDATE/DELETE those records. PostgreSQL triggers also reject owner-level UPDATE/DELETE on those records.
 
 ## 6. Explicit boundaries still requiring verification or separate implementation
 
