@@ -125,6 +125,24 @@ jobs:
               assert not app_db.execute(
                   "SELECT has_table_privilege(current_user, 'public.operational_alerts', 'UPDATE')"
               ).fetchone()[0]
+
+              # Approved-schema runtime grants are read-only at this checkpoint.
+              for table in ("department", "room", "bed", "role", "app_user"):
+                  assert app_db.execute(
+                      "SELECT has_table_privilege(current_user, %s, 'SELECT')",
+                      (f"public.{table}",),
+                  ).fetchone()[0], f"Missing approved-schema SELECT on {table}"
+              for table in ("bed_status_history", "audit_log", "bed_assignment", "bed_reservation", "patient_transfer", "visit", "patient", "alert"):
+                  assert not app_db.execute(
+                      "SELECT has_table_privilege(current_user, %s, 'SELECT')",
+                      (f"public.{table}",),
+                  ).fetchone()[0], f"Unexpected approved-schema SELECT on {table}"
+              assert not app_db.execute(
+                  "SELECT has_table_privilege(current_user, 'public.bed', 'UPDATE')"
+              ).fetchone()[0]
+              assert not app_db.execute(
+                  "SELECT has_table_privilege(current_user, 'public.audit_log', 'INSERT')"
+              ).fetchone()[0]
               app_db.execute(
                   "UPDATE beds SET operational_state = 'CLEANING', updated_at = now() WHERE bed_id = 'ER-01'"
               )
