@@ -147,7 +147,13 @@ class AppUserRecord(Base):
 class AuditLogRecord(Base):
     __tablename__ = "audit_log"
     __table_args__ = (Index("idx_audit_log_user_created", "user_id", "created_at"),)
-    log_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    # PostgreSQL keeps the approved BIGINT identity; SQLite uses INTEGER so its
+    # test dialect can exercise generated keys without changing production DDL.
+    log_id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        primary_key=True,
+        autoincrement=True,
+    )
     user_id: Mapped[int | None] = mapped_column(ForeignKey("app_user.user_id"))
     action: Mapped[str] = mapped_column(String(100), nullable=False)
     entity_type: Mapped[str] = mapped_column(String(80), nullable=False)
