@@ -261,3 +261,16 @@ def test_approved_reserved_to_available_cancels_reservation(approved_api_client)
         reservation = db.scalar(select(BedReservationRecord))
         assert reservation.status == "Cancelled"
         assert db.get(BedRecordModel, 1).status == "Available"
+
+def test_approved_health_reports_database_and_department_inventory(approved_api_client):
+    response = approved_api_client.get("/api/v1/approved/health")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload == {
+        "status": "healthy",
+        "service": "oujai-backend-approved",
+        "database": "connected",
+        "total_beds": 6,
+        "departments": {"ER": 2, "ICU": 2, "GW": 2},
+    }
+
