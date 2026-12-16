@@ -75,6 +75,8 @@ jobs:
         run: python -m app.db.bootstrap_roles
       - name: Apply migrations as database owner
         run: alembic upgrade head
+      - name: Verify approved 13-table schema and six bed states
+        run: python -m scripts.verify_approved_schema
       - name: Grant runtime permissions
         run: python -m app.db.grant_app_permissions
       - name: Seed beds using runtime credentials
