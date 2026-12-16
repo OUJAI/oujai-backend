@@ -7,7 +7,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Index,
-    Integer, String, Text, func,
+    Integer, String, Text, UniqueConstraint, func,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -23,14 +23,13 @@ class DepartmentRecord(Base):
 
 class RoomRecord(Base):
     __tablename__ = "room"
-    __table_args__ = (Index("idx_room_department", "department_id"),)
     room_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     department_id: Mapped[int] = mapped_column(ForeignKey("department.department_id"), nullable=False)
     room_number: Mapped[str] = mapped_column(String(20), nullable=False)
     floor: Mapped[int] = mapped_column(Integer, nullable=False)
     type: Mapped[str] = mapped_column(String(40), nullable=False)
     __table_args__ = (
-        __import__("sqlalchemy").UniqueConstraint("department_id", "room_number"),
+        UniqueConstraint("department_id", "room_number"),
         Index("idx_room_department", "department_id"),
     )
 
@@ -39,7 +38,7 @@ class BedRecordModel(Base):
     __tablename__ = "bed"
     __table_args__ = (
         CheckConstraint("status IN ('Available','Reserved','Occupied','Unavailable')", name="ck_bed_status"),
-        __import__("sqlalchemy").UniqueConstraint("room_id", "bed_number"),
+        UniqueConstraint("room_id", "bed_number"),
         Index("idx_bed_room_status", "room_id", "status"),
     )
     bed_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
