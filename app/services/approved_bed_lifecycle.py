@@ -95,8 +95,16 @@ def transition_approved_bed(
                     BedReservationRecord.status == ReservationStatus.RESERVED.value,
                 ).limit(1)
             )
+            active_visit_reservation = db.scalar(
+                select(BedReservationRecord.reservation_id).where(
+                    BedReservationRecord.visit_id == visit_id,
+                    BedReservationRecord.status == ReservationStatus.RESERVED.value,
+                ).limit(1)
+            )
             if active_reservation is not None:
                 _fail(409, "Bed already has an active reservation.")
+            if active_visit_reservation is not None:
+                _fail(409, "Visit already has an active bed reservation.")
             active_assignment = db.scalar(
                 select(BedAssignmentRecord.assignment_id).where(
                     BedAssignmentRecord.bed_id == bed_id,
@@ -112,6 +120,21 @@ def transition_approved_bed(
             db.add(reservation)
 
         elif target_status == BedStatus.OCCUPIED:
+            if current == BedStatus.AVAILABLE:
+                active_reservation = db.scalar(
+                    select(BedReservationRecord.reservation_id).where(
+                        BedReservationRecord.bed_id == bed_id,
+                        BedReservationRecord.status == ReservationStatus.RESERVED.value,
+                    ).limit(1)
+                )
+                visit_reservation = db.scalar(
+                    select(BedReservationRecord.reservation_id).where(
+                        BedReservationRecord.visit_id == visit_id,
+                        BedReservationRecord.status == ReservationStatus.RESERVED.value,
+                    ).limit(1)
+                )
+                if active_reservation is not None or visit_reservation is not None:
+                    _fail(409, "An active reservation exists; occupancy must fulfill that reservation.")
             active_assignment = db.scalar(
                 select(BedAssignmentRecord.assignment_id).where(
                     BedAssignmentRecord.bed_id == bed_id,
