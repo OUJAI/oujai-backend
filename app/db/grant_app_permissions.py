@@ -86,7 +86,7 @@ def main() -> None:
             ("bed", "UPDATE", ("status",)),
             ("bed_reservation", "INSERT", ("visit_id", "bed_id", "reserved_at", "status")),
             ("bed_reservation", "UPDATE", ("status",)),
-            ("bed_assignment", "INSERT", ("visit_id", "bed_id", "start_time")),
+            ("bed_assignment", "INSERT", ("visit_id", "bed_id", "start_time", "end_time")),
             ("bed_assignment", "UPDATE", ("end_time",)),
             ("visit", "UPDATE", ("status", "discharge_time")),
             ("bed_status_history", "INSERT", ("bed_id", "old_status", "new_status", "changed_at")),
