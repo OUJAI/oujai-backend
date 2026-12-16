@@ -116,7 +116,58 @@ def main() -> None:
     finally:
         engine.dispose()
 
-    with psycopg.connect(_dsn("MIGRATION_DATABASE_URL")) as owner:
+    # Use the migration owner to prove the database triggers themselves reject
+    # UPDATE/DELETE, independently of the runtime role's missing privileges.
+    with psycopg.connect(_dsn("MIGRATION_DATABASE_URL"), autocommit=True) as owner:
+        history_ids = [
+            row[0]
+            for row in owner.execute(
+                "SELECT history_id FROM bed_status_history WHERE bed_id = %s ORDER BY history_id",
+                (bed_id,),
+            ).fetchall()
+        ]
+        audit_ids = [
+            row[0]
+            for row in owner.execute(
+                """
+                SELECT log_id FROM audit_log
+                WHERE entity_type = 'bed' AND entity_id = %s AND user_id = %s
+                ORDER BY log_id
+                """,
+                (bed_id, user_id),
+            ).fetchall()
+        ]
+        assert len(history_ids) == 3, f"Expected 3 history rows, found {len(history_ids)}"
+        assert len(audit_ids) == 3, f"Expected 3 audit rows, found {len(audit_ids)}"
+
+        for history_id in history_ids:
+            for statement in (
+                "UPDATE bed_status_history SET new_status = 'Available' WHERE history_id = %s",
+                "DELETE FROM bed_status_history WHERE history_id = %s",
+            ):
+                try:
+                    owner.execute(statement, (history_id,))
+                except psycopg.errors.RaiseException:
+                    pass
+                else:
+                    raise AssertionError(
+                        f"Approved bed_status_history append-only trigger did not reject: {statement}"
+                    )
+
+        for log_id in audit_ids:
+            for statement in (
+                "UPDATE audit_log SET action = 'MUTATED' WHERE log_id = %s",
+                "DELETE FROM audit_log WHERE log_id = %s",
+            ):
+                try:
+                    owner.execute(statement, (log_id,))
+                except psycopg.errors.RaiseException:
+                    pass
+                else:
+                    raise AssertionError(
+                        f"Approved audit_log append-only trigger did not reject: {statement}"
+                    )
+
         assert owner.execute(
             "SELECT count(*) FROM bed_status_history WHERE bed_id = %s",
             (bed_id,),
@@ -131,8 +182,21 @@ def main() -> None:
         assert owner.execute(
             "SELECT status FROM bed WHERE bed_id = %s", (bed_id,)
         ).fetchone()[0] == "CLEANING"
+        assert owner.execute(
+            "SELECT status FROM visit WHERE visit_id = %s", (visit_id,)
+        ).fetchone()[0] == "Discharged"
+        assert owner.execute(
+            "SELECT status FROM bed_reservation WHERE bed_id = %s AND visit_id = %s",
+            (bed_id, visit_id),
+        ).fetchone()[0] == "Fulfilled"
+        assert owner.execute(
+            "SELECT end_time IS NOT NULL FROM bed_assignment WHERE bed_id = %s AND visit_id = %s",
+            (bed_id, visit_id),
+        ).fetchone()[0]
 
     print("PASS: restricted PostgreSQL runtime role completed reserve -> occupy -> discharge/cleaning.")
+    print("PASS: illegal transition left bed, history, and audit unchanged.")
+    print("PASS: database-owner UPDATE/DELETE rejected by approved history and audit triggers.")
     print("PASS: visit, reservation, assignment, history, and audit committed atomically.")
 
 
