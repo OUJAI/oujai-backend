@@ -102,6 +102,44 @@ The role-to-permission mapping in app/core/security.py remains separate from dep
 - Future migration-created tables receive no automatic runtime grants. Review and explicitly grant privileges for each new table.
 - The trigger is an application-level database safeguard; database owners/superusers remain privileged and must be tightly controlled.
 
+
+## Approved 13-table schema API (MVP-1 integration path)
+
+The project-approved physical database is an independent 13-table design. It is being introduced additively alongside the legacy tables; the legacy routes remain available only for compatibility during the migration and are not the target contract for new Web/Mobile integration.
+
+The approved-schema read API is mounted under `/api/v1/approved`:
+
+- `POST /api/v1/approved/auth/token` — authenticate using the `app_user.email` and password.
+- `GET /api/v1/approved/auth/me` — return the database-derived integer user ID, role, department scope, and permissions.
+- `GET /api/v1/approved/beds` — return the caller's allowed bed inventory.
+
+The bed response contract is:
+
+- `bed_id`: integer physical primary key.
+- `bed_code`: display code sourced from `bed.bed_number` (for example `ER-01`).
+- `department_code`, `status`, `room_number`, and `floor`.
+
+No `sensor_state`, `active_episode_id`, or map coordinates are returned because they are not part of the approved physical schema. The current approved-schema route set is intentionally read-only; bed lifecycle write endpoints will be enabled only after transition rules, transactional history/audit writes, and their PostgreSQL privileges are implemented and tested.
+
+### Approved-schema bootstrap
+
+After `alembic upgrade head` and the restricted runtime database role setup, seed the approved department/room/bed directory and role catalogue using migration-owner credentials:
+
+~~~powershell
+.\\.venv\\Scripts\\python.exe -m app.db.seed_approved
+.\\.venv\\Scripts\\python.exe -m app.db.grant_app_permissions
+~~~
+
+Create an approved-schema user interactively. The password is prompted twice and is not accepted as a command-line argument:
+
+~~~powershell
+.\\.venv\\Scripts\\python.exe -m app.db.create_approved_user --name "OUJAI Administrator" --email admin@example.test --role ADMIN
+~~~
+
+The approved role catalogue is `ADMIN`, `ER_OPERATOR`, `ICU_OPERATOR`, and `GW_OPERATOR`. ADMIN is hospital-wide; each operator role is scoped to its matching department. Scope is always derived from the authenticated user's database role. Unknown role names fail closed.
+
+The approved runtime database role currently receives SELECT only on `department`, `room`, `bed`, `role`, and `app_user`. It receives no write privileges on approved tables at this read-only integration checkpoint. The approved `bed_status_history` and `audit_log` tables have database triggers rejecting UPDATE and DELETE; inserts remain available to the migration owner for controlled bootstrap/verification and will be granted to the application only with the lifecycle/audit implementation.
+
 ## Docker
 
 The backend image runs as numeric UID/GID 10001 and starts only Uvicorn. Database bootstrap and migrations must run as a separate one-shot initialization task with owner credentials; the long-running API process must receive only runtime DB and JWT secrets. The Compose stack is maintained in oujai-infrastructure.
