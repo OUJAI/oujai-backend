@@ -136,6 +136,16 @@ jobs:
                       (f"public.{table}",),
                   ).fetchone()[0], f"Unexpected approved-schema SELECT on {table}"
 
+              assert app_db.execute(
+                  "SELECT has_column_privilege(current_user, 'public.bed_status_history', 'history_id', 'SELECT')"
+              ).fetchone()[0]
+              assert app_db.execute(
+                  "SELECT has_column_privilege(current_user, 'public.audit_log', 'log_id', 'SELECT')"
+              ).fetchone()[0]
+              assert not app_db.execute(
+                  "SELECT has_column_privilege(current_user, 'public.audit_log', 'action', 'SELECT')"
+              ).fetchone()[0]
+
               # Writes are granted only to the columns used by the lifecycle service.
               assert not app_db.execute(
                   "SELECT has_table_privilege(current_user, 'public.bed', 'UPDATE')"
