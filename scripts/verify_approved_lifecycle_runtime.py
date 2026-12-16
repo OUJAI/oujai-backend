@@ -147,7 +147,7 @@ def main() -> None:
             ):
                 try:
                     owner.execute(statement, (history_id,))
-                except psycopg.errors.RaiseException:
+                except psycopg.errors.ObjectNotInPrerequisiteState:
                     pass
                 else:
                     raise AssertionError(
@@ -161,7 +161,7 @@ def main() -> None:
             ):
                 try:
                     owner.execute(statement, (log_id,))
-                except psycopg.errors.RaiseException:
+                except psycopg.errors.ObjectNotInPrerequisiteState:
                     pass
                 else:
                     raise AssertionError(
