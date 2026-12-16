@@ -1,9 +1,9 @@
-"""Read-only approved-schema authentication and bed inventory API."""
+"""Approved-schema authentication, inventory, and controlled lifecycle API."""
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.contracts.api_v1 import ApprovedBedResponse
+from app.contracts.api_v1 import ApprovedBedResponse, ApprovedBedStatusUpdateRequest
 from app.contracts.approved_schema import ApplicationRole
 from app.core.approved_security import (
     ApprovedPrincipal,
@@ -16,6 +16,7 @@ from app.core.approved_security import (
 from app.db.session import get_db
 from app.models.approved_models import BedRecordModel, DepartmentRecord, RoomRecord
 from app.schemas.approved_auth import ApprovedLoginRequest
+from app.services.approved_bed_lifecycle import transition_approved_bed
 
 router = APIRouter(prefix="/api/v1/approved", tags=["approved-schema-v1"])
 
@@ -55,6 +56,7 @@ def approved_me(actor: ApprovedPrincipal = Depends(get_approved_current_user)):
         "permissions": sorted(APPROVED_ROLE_PERMISSIONS[role]),
     }
 
+
 @router.get("/beds", response_model=list[ApprovedBedResponse])
 def approved_list_beds(
     db: Session = Depends(get_db),
@@ -88,3 +90,20 @@ def approved_list_beds(
         )
         for row in rows
     ]
+
+
+@router.post("/beds/{bed_id}/transition")
+def approved_transition_bed(
+    bed_id: int,
+    request: ApprovedBedStatusUpdateRequest,
+    db: Session = Depends(get_db),
+    actor: ApprovedPrincipal = Depends(require_approved_permission("beds:write")),
+):
+    return transition_approved_bed(
+        db=db,
+        bed_id=bed_id,
+        target_status=request.target_status,
+        actor=actor,
+        visit_id=request.visit_id,
+        visit_outcome=request.visit_outcome,
+    )
