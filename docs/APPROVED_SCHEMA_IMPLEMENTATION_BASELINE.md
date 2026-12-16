@@ -31,12 +31,12 @@
 3. Implement deterministic synthetic department/room/bed/role seed data.
 4. Replace legacy authentication and department policy with the approved integer-key user/role model.
 5. Implement transactional reservations, assignments, transfers, bed status history, and audit logging.
-6. Update API DTOs and coordinate public identifiers with Web and Mobile consumers.
+6. Implement the approved API DTO contract (`bed_id: integer`, `bed_code: string`) and update Web/Mobile consumers; keep unavailable sensor and coordinate fields out of the API.
 7. Rebuild least-privilege grants for the approved tables, PostgreSQL integration tests, CI, Compose startup, and runbooks.
 8. Validate clean install, coexistence, data reconciliation, and an explicitly approved runtime cutover.
 
 ## Explicitly unresolved integration boundaries
-- Public bed identifiers must be aligned with Web/Mobile. The physical schema has integer `bed_id`; legacy labels such as `ER-01` are not physical keys.
+- Public bed identifier contract is approved on 16 December 2026: `bed_id` is an integer matching the physical primary key; `bed_code` is the human-readable string sourced from `bed.bed_number` (for example `ER-01`). The API also exposes `department_code`, `status`, `room_number`, and `floor` as available in the approved schema. `sensor_state`, `active_episode_id`, and map coordinates are not part of this contract and must not be fabricated. Web/Mobile consumers must migrate from the legacy string `bed_id` to the integer `bed_id` plus `bed_code`.
 - Room/floor metadata must use a documented synthetic topology, not claims about a real hospital.
 - Forecast persistence is not part of the approved 13 tables. Do not create a fourteenth table without a separately approved schema change.
 - Audit/history append-only enforcement and actor attribution must be implemented for the new schema before production cutover.
