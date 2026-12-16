@@ -93,6 +93,8 @@ jobs:
         run: python -m app.db.grant_app_permissions
       - name: Seed legacy beds using runtime credentials
         run: python -m app.db.seed
+      - name: Verify approved lifecycle with restricted PostgreSQL runtime role
+        run: python -m scripts.verify_approved_lifecycle_runtime
       - name: Verify least privilege and append-only audit
         run: |
           python - <<'PY'
