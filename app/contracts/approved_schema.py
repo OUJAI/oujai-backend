@@ -1,4 +1,4 @@
-"Canonical application contract for the approved 13-table IHODT schema.
+"""Canonical application contract for the approved 13-table IHODT schema.
 
 This module is deliberately independent from legacy ORM models. The approved
 physical schema uses integer identity keys and title-cased status literals,
