@@ -6,7 +6,6 @@ bed statuses. The single room per department is a synthetic grouping only;
 floor=0 means unassigned in the synthetic topology, not a real hospital floor.
 """
 import psycopg
-from psycopg import sql
 
 from app.core.config import resolve_database_url
 
