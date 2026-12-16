@@ -5,7 +5,7 @@ field sourced from bed.bed_number (e.g. ER-01); they are never used as PKs.
 """
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.contracts.approved_schema import BedStatus
+from app.contracts.approved_schema import BedStatus, VisitStatus
 
 
 class ApprovedBedResponse(BaseModel):
@@ -23,3 +23,5 @@ class ApprovedBedStatusUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     target_status: BedStatus
+    visit_id: int | None = Field(default=None, gt=0)
+    visit_outcome: VisitStatus | None = None
