@@ -48,6 +48,8 @@ Configure separate owner and runtime roles in `.env`. The migration URL must aut
 ~~~powershell
 .\.venv\Scripts\alembic.exe upgrade head
 .\.venv\Scripts\python.exe -m app.db.bootstrap_roles
+.\.venv\Scripts\alembic.exe upgrade head
+.\.venv\Scripts\python.exe -m app.db.seed_approved
 .\.venv\Scripts\python.exe -m app.db.grant_app_permissions
 .\.venv\Scripts\python.exe -m app.db.seed
 .\.venv\Scripts\uvicorn.exe app.main:app --reload
@@ -119,7 +121,7 @@ The bed response contract is:
 - `bed_code`: display code sourced from `bed.bed_number` (for example `ER-01`).
 - `department_code`, `status`, `room_number`, and `floor`.
 
-No `sensor_state`, `active_episode_id`, or map coordinates are returned because they are not part of the approved physical schema. The current approved-schema route set is intentionally read-only; bed lifecycle write endpoints will be enabled only after transition rules, transactional history/audit writes, and their PostgreSQL privileges are implemented and tested.
+No `sensor_state`, `active_episode_id`, or map coordinates are returned because they are not part of the approved physical schema. The approved-schema API also exposes `GET /api/v1/approved/health` for database-backed approved-inventory health and `POST /api/v1/approved/beds/{bed_id}/transition` for the owner-approved lifecycle. The transition matrix, dependent Visit/Reservation/Assignment rules, and transactional history/audit behavior are documented in [APPROVED_BED_LIFECYCLE_POLICY.md](docs/APPROVED_BED_LIFECYCLE_POLICY.md).
 
 ### Approved-schema bootstrap
 
