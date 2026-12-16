@@ -77,6 +77,19 @@ jobs:
         run: alembic upgrade head
       - name: Verify approved 13-table schema and six bed states
         run: python -m scripts.verify_approved_schema
+      - name: Seed approved synthetic directory and verify idempotency
+        run: |
+          python - <<'PY'
+          from app.db.seed_approved import seed_approved_directory
+
+          first = seed_approved_directory()
+          second = seed_approved_directory()
+          assert first["total_beds"] == 30
+          assert first["ER"] == 10 and first["ICU"] == 8 and first["GW"] == 12
+          assert second["inserted_beds"] == 0
+          assert second["skipped_existing_beds"] == 30
+          print("PASS: approved synthetic directory is complete and idempotent.")
+          PY
       - name: Grant runtime permissions
         run: python -m app.db.grant_app_permissions
       - name: Seed beds using runtime credentials
