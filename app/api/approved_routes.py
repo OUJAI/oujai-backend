@@ -4,12 +4,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.contracts.api_v1 import ApprovedBedResponse
+from app.contracts.approved_schema import ApplicationRole
 from app.core.approved_security import (
     ApprovedPrincipal,
     authenticate_approved_user,
     create_approved_access_token,
     get_approved_current_user,
     require_approved_permission,
+    APPROVED_ROLE_PERMISSIONS,
 )
 from app.db.session import get_db
 from app.models.approved_models import BedRecordModel, DepartmentRecord, RoomRecord
@@ -43,18 +45,15 @@ def approved_login(request: ApprovedLoginRequest, db: Session = Depends(get_db))
 
 @router.get("/auth/me")
 def approved_me(actor: ApprovedPrincipal = Depends(get_approved_current_user)):
+    role = ApplicationRole(actor.role_name)
     return {
         "user_id": actor.user_id,
         "name": actor.name,
         "email": actor.email,
         "role": actor.role_name,
         "department_scope": actor.department_scope,
-        "permissions": sorted(
-            __import__("app.core.approved_security", fromlist=["APPROVED_ROLE_PERMISSIONS"])
-            .APPROVED_ROLE_PERMISSIONS[next(role for role in __import__("app.contracts.approved_schema", fromlist=["ApplicationRole"]).ApplicationRole if role.value == actor.role_name)]
-        ),
+        "permissions": sorted(APPROVED_ROLE_PERMISSIONS[role]),
     }
-
 
 @router.get("/beds", response_model=list[ApprovedBedResponse])
 def approved_list_beds(
