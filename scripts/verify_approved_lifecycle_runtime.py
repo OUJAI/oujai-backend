@@ -5,6 +5,7 @@ import uuid
 import psycopg
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
+from fastapi import HTTPException
 
 from app.contracts.approved_schema import BedStatus, VisitStatus
 from app.core.approved_security import ApprovedPrincipal, hash_approved_password
@@ -102,39 +103,37 @@ def main() -> None:
             )
             assert reservation.status == "Fulfilled"
             assert assignment.end_time is not None
-            assert db.scalar(
-                select(func.count()).select_from(BedStatusHistoryRecord).where(
-                    BedStatusHistoryRecord.bed_id == bed_id
-                )
-            ) == 3
-            assert db.scalar(
-                select(func.count()).select_from(AuditLogRecord).where(
-                    AuditLogRecord.entity_type == "bed",
-                    AuditLogRecord.entity_id == bed_id,
-                    AuditLogRecord.user_id == user_id,
-                )
-            ) == 3
-
             try:
                 transition_approved_bed(
                     db, bed_id, BedStatus.OCCUPIED, actor, visit_id=visit_id
                 )
-            except Exception:
-                pass
+            except HTTPException as exc:
+                assert exc.status_code == 409
             else:
                 raise AssertionError("Illegal CLEANING -> Occupied transition was accepted.")
 
             assert db.get(BedRecordModel, bed_id).status == BedStatus.CLEANING.value
-            assert db.scalar(
-                select(func.count()).select_from(BedStatusHistoryRecord).where(
-                    BedStatusHistoryRecord.bed_id == bed_id
-                )
-            ) == 3
     finally:
         engine.dispose()
 
+    with psycopg.connect(_dsn("MIGRATION_DATABASE_URL")) as owner:
+        assert owner.execute(
+            "SELECT count(*) FROM bed_status_history WHERE bed_id = %s",
+            (bed_id,),
+        ).fetchone()[0] == 3
+        assert owner.execute(
+            """
+            SELECT count(*) FROM audit_log
+            WHERE entity_type = 'bed' AND entity_id = %s AND user_id = %s
+            """,
+            (bed_id, user_id),
+        ).fetchone()[0] == 3
+        assert owner.execute(
+            "SELECT status FROM bed WHERE bed_id = %s", (bed_id,)
+        ).fetchone()[0] == "CLEANING"
+
     print("PASS: restricted PostgreSQL runtime role completed reserve -> occupy -> discharge/cleaning.")
-    print("PASS: bed assignment, reservation, visit, status history, and audit were committed atomically.")
+    print("PASS: visit, reservation, assignment, history, and audit committed atomically.")
 
 
 if __name__ == "__main__":
