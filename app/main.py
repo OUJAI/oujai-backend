@@ -21,6 +21,7 @@ from app.models.db_models import Bed, User
 from app.models.domain import Department, UserRole
 from app.repositories.beds import list_beds as fetch_beds, transition_bed_state
 from app.schemas.payloads import BedStateUpdateRequest, LoginRequest
+from app.api.approved_routes import router as approved_api_router
 
 logger = logging.getLogger("oujai-backend")
 
@@ -29,6 +30,8 @@ app = FastAPI(
     version="1.1.0",
     description="FastAPI modular monolith for the synthetic 30-bed OUJAI operational digital twin.",
 )
+
+app.include_router(approved_api_router)
 
 app.add_middleware(
     CORSMiddleware,
